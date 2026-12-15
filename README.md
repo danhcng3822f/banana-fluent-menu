@@ -6,7 +6,8 @@ Static reconstruction of the **Banana Cat Hub** (`bf_main.lua`) lifted functions
 
 | File | Description |
 | --- | --- |
-| [`loader.lua`](loader.lua) | **Single-call entrypoint** that fetches/loads `bf_main.reconstructed.lua` and launches `bf_main.fluent_menu.lua` together. |
+| [`loader.lua`](loader.lua) | **Single-call entrypoint** that loads `bf_main.runtime.lua`, `bf_main.reconstructed.lua`, and launches `bf_main.fluent_menu.lua` together. |
+| [`banana/bf_main.runtime.lua`](banana/bf_main.runtime.lua) | Blox Fruits runtime helper layer providing `TweenManager`, `toTarget`, Noclip, combat/M1 (`CombatUtil`/`RegisterHit`), item/boss/boat/raid/ESP helpers, `CheckPlaceId*`, all 68 `Upval[pid][slot]` entries, and utility runners (`Start Farm`, `Teleport Player`, `Follow Player`, `Teleport To Fruit`, `Bring Mob`). |
 | [`banana/bf_main.fluent_menu.lua`](banana/bf_main.fluent_menu.lua) | Standalone **Fluent** UI menu (10 tabs, 158 `Settings` controls, `SaveManager` / `InterfaceManager`, Banana-to-Fluent adapter for `Options`, `CreateNoti`, `HoldSkillsSection`, `SelectSkillsSection`, 6 `:SetStage()` handles, `Upval[67][1]` flags, and `pcall`-guarded `Hub.*` scheduler). |
 | [`banana/bf_main.reconstructed.lua`](banana/bf_main.reconstructed.lua) | Readable static reconstruction grouping all 132 lifted functions into 11 `Hub.*` modules + `Hub.ByKey`. |
 | [`banana/bf_main.functions.lua`](banana/bf_main.functions.lua) | Raw uncurried Lua output of the 132 lifted closures. |

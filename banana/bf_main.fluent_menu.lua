@@ -257,6 +257,7 @@ end
 local NOTIFY_TITLE = "Banana Cat Hub"
 local warnedKeys = {}
 local HubCore = nil
+local RuntimeCore = nil
 local SkillHandles = {
     HoldDelay = {},
     SelectSkills = {},
@@ -446,8 +447,8 @@ local TASK_BINDINGS = {
     ["Fully Trial Draco"] = { path = { "Islands_Events", "autoPrehistoricAndDracoTrial_7988" }, interval = 0.15 },
     ["Auto Pull Lever"] = { path = { "Islands_Events", "autoPullLever_11019" }, interval = 0.2 },
     ["Hop Server Kitsune Island"] = { path = { "Islands_Events", "hopKitsuneIsland_7667" }, interval = 0.25 },
-    ["Auto Collect Bone"] = { path = { "Islands_Events", "findDinoBone_1287" }, interval = 0.3 },
-    ["Auto Collect Egg"] = { path = { "Islands_Events", "findDragonEgg_14522" }, interval = 0.3 },
+    ["Auto Collect Bone"] = { runtimeFn = "runCollectBoneStep", interval = 0.3 },
+    ["Auto Collect Egg"] = { runtimeFn = "runCollectEggStep", interval = 0.3 },
 
     ["Auto Upgrade Race V2-V3"] = { path = { "Races_Trials", "autoUpgradeRaceV2V3_7725" }, interval = 0.2 },
     ["Auto Upgrade Race V2-V3 Draco"] = { path = { "Races_Trials", "autoUpgradeDracoV2V3_4581" }, interval = 0.2 },
@@ -476,13 +477,46 @@ local TASK_BINDINGS = {
     ["Auto Chest"] = { path = { "Raid_Dungeon", "autoChestAndDarkbeard_15212" }, interval = 0.1, id = "ChestLoop" },
     ["Auto Chest Hop"] = { path = { "Raid_Dungeon", "autoChestAndDarkbeard_15212" }, interval = 0.1, id = "ChestLoop" },
     ["Auto Attack Dungeon"] = { path = { "Raid_Dungeon", "chooseDungeonCard_6844" }, interval = 0.35 },
-    ["Auto Collect Berry"] = { path = { "Raid_Dungeon", "collectBerries_2049" }, interval = 0.3 },
+    ["Auto Collect Berry"] = { runtimeFn = "runCollectBerryStep", interval = 0.3 },
 
     ["Auto Fishing"] = { path = { "Events_ESP", "runFishingQuest_73" }, interval = 0.35 },
     ["ESP Player"] = { path = { "Events_ESP", "updatePlayerESP_8853" }, interval = 0.5 },
     ["ESP Fruit"] = { path = { "Islands_Events", "espDroppedFruits_654" }, interval = 0.5 },
     ["ESP Berry"] = { path = { "Events_ESP", "updateBerryESP_8188" }, interval = 0.5 },
     ["ESP Island"] = { path = { "Events_ESP", "updateIslandESP_13611" }, interval = 0.5 },
+
+    ["Start Farm"] = { runtimeFn = "runStartFarmStep", interval = 0.1 },
+    ["Bring Mob"] = { runtimeFn = "runBringMobAmbientStep", interval = 0.25 },
+    ["Teleport Player"] = { runtimeFn = "runTeleportPlayerStep", interval = 0.15 },
+    ["Follow Player Select"] = { runtimeFn = "runFollowPlayerStep", interval = 0.15 },
+    ["Teleport To Fruit"] = { runtimeFn = "runTeleportFruitStep", interval = 0.25 },
+    ["Auto Turn On V4"] = { runtimeFn = "runAutoTurnOnV4Step", interval = 0.5 },
+    ["Auto Turn On V3 Near Door"] = { runtimeFn = "runAutoTurnOnV3Step", interval = 0.5 },
+    ["Farm Observation"] = { runtimeFn = "runFarmObservationStep", interval = 0.25 },
+}
+
+local UNRECOVERED_EVENT_TOGGLES = {
+    ["Auto Attack All Mob and Boss"] = true, ["Auto Attack Leviathan"] = true,
+    ["Auto Buy Chip and Attack Law"] = true, ["Auto Celestial Soldier"] = true,
+    ["Auto Collect Candy Spill"] = true, ["Auto Collect Soul Ember"] = true,
+    ["Auto Destroy IDK"] = true, ["Auto Elite Hunter"] = true,
+    ["Auto Event Halloween"] = true, ["Auto Factory"] = true,
+    ["Auto Farm Jack o' Lantern & Pumpkin Snowman"] = true, ["Auto Farm Pumpkins"] = true,
+    ["Auto Find Mirage"] = true, ["Auto Fix Volcano"] = true,
+    ["Auto Halloween Bosses"] = true, ["Auto Kill Golem"] = true,
+    ["Auto New World"] = true, ["Auto Pirate Raid"] = true,
+    ["Auto Present Event"] = true, ["Auto Rip Commander"] = true,
+    ["Auto Secret Quest"] = true, ["Auto Secret Quest Boss"] = true,
+    ["Auto Secret Quest Side"] = true, ["Auto Sharkman Master"] = true,
+    ["Auto Shipwright"] = true, ["Auto Spawn Kitsune Island"] = true,
+    ["Auto Summon Great Pumpkin"] = true, ["Auto Summon Rip Indra"] = true,
+    ["Auto Summon Soul Ember"] = true, ["Auto TTK"] = true,
+    ["Auto Third World"] = true, ["Auto Touch Pad Haki"] = true,
+    ["Auto Trial Draco"] = true, ["Auto Tween To Prehistoric Island"] = true,
+    ["Attack Dough King"] = true, ["Attack Rip Indra"] = true,
+    ["Attack Soul Reaper"] = true, ["Summon Darkbeard"] = true,
+    ["Teleport Acient Clock"] = true, ["Teleport Frozen Dimension"] = true,
+    ["Teleport To Kitsune Island"] = true,
 }
 
 local function resolveHubFn(path)
@@ -526,9 +560,28 @@ local function evaluateGroupEnabled(groupId, primaryKey, binding)
     return Settings[primaryKey] == true
 end
 
+local function resolveTaskRunner(b)
+    if b.runtimeFn and type(RuntimeCore) == "table" and type(RuntimeCore[b.runtimeFn]) == "function" then
+        local rfn = RuntimeCore[b.runtimeFn]
+        return function()
+            return rfn(HubCore)
+        end
+    end
+    return resolveHubFn(b.path)
+end
+
+local warnedUnrecovered = {}
 function TaskScheduler.syncKey(settingKey, enabled)
     if settingKey == "Speed Boat Auto Drive" then
         _G.autoDrive = enabled and true or false
+    end
+    if enabled and UNRECOVERED_EVENT_TOGGLES[settingKey] and not warnedUnrecovered[settingKey] then
+        warnedUnrecovered[settingKey] = true
+        notifyUser(
+            NOTIFY_TITLE,
+            "'" .. tostring(settingKey) .. "' nam trong phan bytecode r_bc chua giai ma (khong co ham goc).",
+            4
+        )
     end
     local bindings = {}
     if TASK_BINDINGS[settingKey] then
@@ -552,7 +605,7 @@ function TaskScheduler.syncKey(settingKey, enabled)
                         and TaskScheduler.active[taskId]
                         and TaskScheduler.generations[taskId] == nextGen
                         and evaluateGroupEnabled(taskId, item.key, b) do
-                        local fn = resolveHubFn(b.path)
+                        local fn = resolveTaskRunner(b)
                         if not fn then
                             waitSeconds(0.5)
                         else
@@ -562,7 +615,7 @@ function TaskScheduler.syncKey(settingKey, enabled)
                                     TaskScheduler.errorsReported[taskId] = true
                                     notifyUser(
                                         NOTIFY_TITLE,
-                                        "Task '" .. tostring(taskId) .. "' gap stub/loi runtime: " .. tostring(err),
+                                        "Task '" .. tostring(taskId) .. "' loi runtime: " .. tostring(err),
                                         5
                                     )
                                 end
@@ -574,12 +627,18 @@ function TaskScheduler.syncKey(settingKey, enabled)
                     end
                     if TaskScheduler.generations[taskId] == nextGen then
                         TaskScheduler.active[taskId] = nil
+                        if next(TaskScheduler.active) == nil and type(Env.TweenManager) == "table" and type(Env.TweenManager.CancelCurrent) == "function" then
+                            pcall(Env.TweenManager.CancelCurrent)
+                        end
                     end
                 end)
             end
         else
             TaskScheduler.active[taskId] = nil
             TaskScheduler.generations[taskId] = (TaskScheduler.generations[taskId] or 0) + 1
+            if next(TaskScheduler.active) == nil and type(Env.TweenManager) == "table" and type(Env.TweenManager.CancelCurrent) == "function" then
+                pcall(Env.TweenManager.CancelCurrent)
+            end
         end
     end
 end
@@ -623,7 +682,53 @@ local function patchHubUpvalues(hub)
     return true
 end
 
+local function loadRuntimeLayer()
+    if type(UserConfig.Runtime) == "table" then
+        RuntimeCore = UserConfig.Runtime
+    elseif type(Env.BananaRuntime) == "table" then
+        RuntimeCore = Env.BananaRuntime
+    elseif UserConfig.AutoLoadRuntime ~= false then
+        local candidates = { "banana/bf_main.runtime.lua", "bf_main.runtime.lua" }
+        for _, path in ipairs(candidates) do
+            if type(isfile) == "function" and type(readfile) == "function" and isfile(path) then
+                local okRead, src = pcall(readfile, path)
+                if okRead and type(src) == "string" and #src > 0 then
+                    local loader = loadstring or load
+                    local fn = loader(src)
+                    if fn then
+                        local okRun, res = pcall(fn)
+                        if okRun and type(res) == "table" then
+                            RuntimeCore = res
+                            break
+                        end
+                    end
+                end
+            elseif type(loadfile) == "function" then
+                local fn = loadfile(path)
+                if fn then
+                    local okRun, res = pcall(fn)
+                    if okRun and type(res) == "table" then
+                        RuntimeCore = res
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if type(RuntimeCore) == "table" then
+        Env.BananaRuntime = RuntimeCore
+        if type(RuntimeCore.installGlobals) == "function" then
+            pcall(RuntimeCore.installGlobals, Options, FightingStyleFlags)
+        end
+        return true
+    end
+    return false
+end
+
 local function loadHubCore(explicitPath, forceLoad)
+    if not RuntimeCore or forceLoad then
+        loadRuntimeLayer()
+    end
     if type(UserConfig.Hub) == "table" and not forceLoad then
         HubCore = UserConfig.Hub
     elseif type(Env.BananaHub) == "table" and not forceLoad then
@@ -672,7 +777,11 @@ local function loadHubCore(explicitPath, forceLoad)
 
     if type(HubCore) == "table" then
         Env.BananaHub = HubCore
-        patchHubUpvalues(HubCore)
+        if RuntimeCore and type(RuntimeCore.bindHub) == "function" then
+            pcall(RuntimeCore.bindHub, HubCore, Options, FightingStyleFlags)
+        else
+            patchHubUpvalues(HubCore)
+        end
         return true
     end
     return false
@@ -1519,6 +1628,33 @@ HomeActions:AddButton({
     end,
 })
 
+local function refreshWorldEnemies(silent)
+    if not RuntimeCore then
+        return 0, 0
+    end
+    local mobList = type(RuntimeCore.getSeaMobs) == "function" and RuntimeCore.getSeaMobs(HubCore) or {}
+    if #mobList > 0 and Options["Select Mob"] and type(Options["Select Mob"].SetValues) == "function" then
+        pcall(function() Options["Select Mob"]:SetValues(mobList) end)
+    end
+    local bossList = type(RuntimeCore.getSeaBosses) == "function" and RuntimeCore.getSeaBosses(HubCore) or {}
+    if #bossList > 0 and Options["Select Boss"] and type(Options["Select Boss"].SetValues) == "function" then
+        pcall(function() Options["Select Boss"]:SetValues(bossList) end)
+    end
+    if not silent then
+        notifyUser(NOTIFY_TITLE, "Da tai " .. tostring(#mobList) .. " mobs va " .. tostring(#bossList) .. " bosses o Sea hien tai.", 3)
+    end
+    return #mobList, #bossList
+end
+
+local FarmRefreshSection = makeSection(Tabs.MainFarm, "Live Sea Refresh")
+FarmRefreshSection:AddButton({
+    Title = "Refresh Sea Mobs & Bosses",
+    Description = "Tu dong quet quai & boss trong Sea hien tai vao Select Mob / Select Boss",
+    Callback = function()
+        refreshWorldEnemies(false)
+    end,
+})
+
 local PvPRefreshSection = makeSection(Tabs.EventsESP, "Player List Actions")
 PvPRefreshSection:AddButton({
     Title = "Refresh Online Players",
@@ -1756,6 +1892,10 @@ if Players then
 end
 
 local coreLoaded = loadHubCore()
+if RuntimeCore and type(RuntimeCore.bindHub) == "function" and type(HubCore) == "table" then
+    pcall(RuntimeCore.bindHub, HubCore, Options, FightingStyleFlags)
+end
+pcall(refreshWorldEnemies, true)
 initializeSkillWidgets()
 
 if CoreStatusParagraph then
@@ -1791,6 +1931,9 @@ function BananaFluent.Unload()
     TaskScheduler.destroyed = true
     for k, _ in pairs(TaskScheduler.active) do
         TaskScheduler.active[k] = nil
+    end
+    if RuntimeCore and type(RuntimeCore.Unload) == "function" then
+        pcall(RuntimeCore.Unload)
     end
 end
 

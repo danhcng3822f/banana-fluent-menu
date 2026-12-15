@@ -36,6 +36,10 @@ if Env.__BananaLoaderSetHub then
     Env.BananaHub = nil
     Env.__BananaLoaderSetHub = nil
 end
+if Env.__BananaLoaderSetRuntime then
+    Env.BananaRuntime = nil
+    Env.__BananaLoaderSetRuntime = nil
+end
 
 local function fetchSource(relPath)
     local hasLocal = type(isfile) == "function" and type(readfile) == "function" and isfile(relPath)
@@ -99,6 +103,36 @@ local function loadCoreHub()
     return res, nil
 end
 
+local function loadRuntimeLayer()
+    if type(LoaderOpts.Runtime) == "table" then
+        return LoaderOpts.Runtime, nil
+    end
+    local rtSrc, originOrErr = fetchSource("banana/bf_main.runtime.lua")
+    if not rtSrc then
+        return nil, originOrErr
+    end
+    local rtFn, compileErr = compileChunk(rtSrc, "@bf_main.runtime.lua")
+    if not rtFn then
+        return nil, "compile error (" .. tostring(originOrErr) .. "): " .. tostring(compileErr)
+    end
+    local okRun, res = pcall(rtFn)
+    if not okRun or type(res) ~= "table" then
+        return nil, "runtime error (" .. tostring(originOrErr) .. "): " .. tostring(res)
+    end
+    Env.BananaRuntime = res
+    Env.__BananaLoaderSetRuntime = true
+    if type(res.installGlobals) == "function" then
+        pcall(res.installGlobals, Env.Options, nil)
+    end
+    return res, nil
+end
+
+local runtimeMod, rtWarn = loadRuntimeLayer()
+if not runtimeMod and rtWarn then
+    local msg = "[BananaLoader] Runtime layer warning: " .. tostring(rtWarn)
+    if type(warn) == "function" then warn(msg) else print(msg) end
+end
+
 local hubCore, coreWarn = loadCoreHub()
 if not hubCore and coreWarn then
     local msg = "[BananaLoader] Core fallback to UI Mode: " .. tostring(coreWarn)
@@ -132,6 +166,10 @@ if type(LoaderOpts.MenuConfig) == "table" then
 end
 if hubCore then
     menuOpts.Hub = hubCore
+end
+if runtimeMod then
+    menuOpts.Runtime = runtimeMod
+    menuOpts.AutoLoadRuntime = false
 end
 menuOpts.AutoLoadHub = false
 

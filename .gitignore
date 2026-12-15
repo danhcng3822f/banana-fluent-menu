@@ -6,6 +6,7 @@
 !banana/
 banana/*
 !banana/bf_main.fluent_menu.lua
+!banana/bf_main.runtime.lua
 !banana/bf_main.reconstructed.lua
 !banana/bf_main.functions.lua
 !banana/bf_main.recovery_report.md
