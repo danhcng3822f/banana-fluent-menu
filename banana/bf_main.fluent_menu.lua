@@ -574,6 +574,7 @@ local warnedUnrecovered = {}
 function TaskScheduler.syncKey(settingKey, enabled)
     if settingKey == "Speed Boat Auto Drive" then
         _G.autoDrive = enabled and true or false
+        Env.autoDrive = enabled and true or false
     end
     if enabled and UNRECOVERED_EVENT_TOGGLES[settingKey] and not warnedUnrecovered[settingKey] then
         warnedUnrecovered[settingKey] = true
@@ -961,8 +962,11 @@ local function addDropdownControl(container, spec)
         defaultVal = shallowCopy(Settings[key] or {})
     else
         defaultVal = Settings[key]
-        if not defaultVal or defaultVal == "" then
+        if not defaultVal or defaultVal == "" or defaultVal == "(No Other Players)" then
             defaultVal = spec.default or values[1]
+            if defaultVal == "(No Other Players)" then
+                defaultVal = ""
+            end
             Settings[key] = defaultVal
         else
             local found = false

@@ -899,14 +899,14 @@ function Hub.Movement_Noclip.manageTween_5205(arg1, arg2, _unused3, arg4)
         end
         v6 = true
         list.PlaybackState = cbArg1
-        State.upvState_5205_3 = math.max(State.upvState_5205_3 - 1, 0)
+        State.upvState_5205_3 = math.max((State.upvState_5205_3 or 0) - 1, 0)
         if upv1[arg1] == list then
             upv1[arg1] = nil
         end
         if getgenv()[v1] == list then
             getgenv()[v1] = nil
         end
-        if State.upvState_5205_3 == 0 then
+        if (State.upvState_5205_3 or 0) == 0 then
             if not (type(ToggleNoclip) == "function" and ToggleNoclip() == true) then
                 upv4(false)
                 getgenv().noclip = false
@@ -939,12 +939,12 @@ function Hub.Movement_Noclip.manageTween_5205(arg1, arg2, _unused3, arg4)
     end
     upv1[arg1] = list
     getgenv()[v1] = list
-    State.upvState_5205_3 += 1
+    State.upvState_5205_3 = (State.upvState_5205_3 or 0) + 1
     upv4(true)
     getgenv().noclip = true
     local v8 = upv5(arg1)
     local v9
-    v10.spawn(function()
+    task.spawn(function()
         while true do
             local v11 = if v4 then not v4 else not v6
             if not (upv4 and arg1.Parent) then
@@ -1497,8 +1497,10 @@ function Hub.Movement_Noclip.disableFly_11259()
     if game.Players.LocalPlayer.PlayerGui:FindFirstChild("ScreenGuiFly") then
         game.Players.LocalPlayer.PlayerGui.ScreenGuiFly:Destroy()
     end
-    if flyKeyDown or flyKeyUp then
+    if flyKeyDown then
         flyKeyDown:Disconnect()
+    end
+    if flyKeyUp then
         flyKeyUp:Disconnect()
     end
     if Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
@@ -1542,7 +1544,7 @@ Hub.ByKey[116] = Hub.Movement_Noclip.setNoclip_116
 -- [94] Teleports across Sea1/Sea2/Sea3 place IDs
 --   Strings : 'Sea1', 'Sea2', 'Sea3'
 function Hub.Movement_Noclip.teleportSea_94(arg1)
-    local v1 = Realm.safeGetCurrentSeaAsync()
+    local v1 = Realm and Realm.safeGetCurrentSeaAsync and Realm.safeGetCurrentSeaAsync() or nil
     local v2, v3 = if v1 == "Sea1" then {2753915549, 85211729168715} else if v1 == "Sea2" then {4442272183,
     79091703265657} else if v1 == "Sea3" then {7449423635, 100117331123089} else {}, {done = false}
     for _, val in ipairs(v2) do
@@ -1563,7 +1565,9 @@ Hub.ByKey[94] = Hub.Movement_Noclip.teleportSea_94
 --   Remotes : 'teleport'
 --   Strings : '<Color=Red>Banana Hub : ', 'Đổi máy chủ', 'Hop Server', '<Color=/>', '!*t'
 function Hub.Server_Hop.hopServer_64(arg1)
-    require(game:GetService("ReplicatedStorage").Notification).new("<Color=Red>Banana Hub : " .. (getgenv().__BF_UiVietnamese and "Đổi máy chủ" or "Hop Server") .. "<Color=/>"):Display()
+    pcall(function()
+        require(game:GetService("ReplicatedStorage").Notification).new("<Color=Red>Banana Hub : " .. (getgenv().__BF_UiVietnamese and "Đổi máy chủ" or "Hop Server") .. "<Color=/>"):Display()
+    end)
     local v1, list, v2 = game.PlaceId, {}, ""
     local v3 = os.date("!*t").hour
     local httpService = pcall(function()
@@ -1571,7 +1575,9 @@ function Hub.Server_Hop.hopServer_64(arg1)
     end)
     if not httpService then
         table.insert(list, v3)
-        writefile("Banana Cat Hub/NotSameServers.json", game:GetService("HttpService"):JSONEncode(list))
+        pcall(function()
+            writefile("Banana Cat Hub/NotSameServers.json", game:GetService("HttpService"):JSONEncode(list))
+        end)
     end
     function HopServerLess()
         local v4, v5 = if v2 == "" then game.HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. v1 .. "/servers/Public?sortOrder=Asc&limit=100")) else game.HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. v1 .. "/servers/Public?sortOrder=Asc&limit=100&cursor=" .. v2)), ""
@@ -1615,8 +1621,13 @@ function Hub.Server_Hop.hopServer_64(arg1)
                                     return
                                 end
                             end
-                            game:GetService("ReplicatedStorage").__ServerBrowser:InvokeServer("teleport", v5)
-                            getgenv().limit_type("clearAll")
+                            local browser = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
+                            if browser then
+                                browser:InvokeServer("teleport", v5)
+                            end
+                            if type(getgenv().limit_type) == "function" then
+                                getgenv().limit_type("clearAll")
+                            end
                         end)
                         wait(4)
                     end
@@ -1646,8 +1657,12 @@ function Hub.Server_Hop.hopServerWait_37(arg1, arg2, arg3)
     local function helperFn()
         HopToRandomServer(nil, arg3)
     end
-    local v2 = arg1 or (Settings["Time Hop Server"] or 5)
-    require(game:GetService("ReplicatedStorage").Notification).new("<Color=Red>Banana Cat Hub : " .. (getgenv().__BF_UiVietnamese and "Chờ " or "Wait ") .. v2 .. (getgenv().__BF_UiVietnamese and " giây [Đổi máy chủ]" or "s [Hop Server]") .. "<Color=/>"):Display()
+    local t = tonumber(Settings and Settings["Time Hop Server"]) or 5
+    if t <= 0 then t = 5 end
+    local v2 = arg1 or t
+    pcall(function()
+        require(game:GetService("ReplicatedStorage").Notification).new("<Color=Red>Banana Cat Hub : " .. (getgenv().__BF_UiVietnamese and "Chờ " or "Wait ") .. v2 .. (getgenv().__BF_UiVietnamese and " giây [Đổi máy chủ]" or "s [Hop Server]") .. "<Color=/>"):Display()
+    end)
     while wait(v2) do
         if arg2 and (arg2()) then
             return
@@ -1658,7 +1673,9 @@ function Hub.Server_Hop.hopServerWait_37(arg1, arg2, arg3)
         elseif v1 then
             return
         end
-        require(game:GetService("ReplicatedStorage").Notification).new("<Color=Red>Banana Cat Hub : " .. (getgenv().__BF_UiVietnamese and "Đổi máy chủ" or "Hop Server") .. "<Color=/>"):Display()
+        pcall(function()
+            require(game:GetService("ReplicatedStorage").Notification).new("<Color=Red>Banana Cat Hub : " .. (getgenv().__BF_UiVietnamese and "Đổi máy chủ" or "Hop Server") .. "<Color=/>"):Display()
+        end)
         helperFn()
     end
 end
@@ -1694,7 +1711,8 @@ function Hub.Combat_Mobs.updateSmartFruitYPos_46(arg1, arg2)
             getgenv().SmartHealth = arg1.Humanoid.Health
             getgenv().SmartTime = tick()
             arg2 = NameWeapon("Blox Fruit", true)
-            if arg2 and (string.find(arg2.Name, "T-Rex") or string.find(arg2.Name, "Kitsune") or string.find(arg2.Name, "Leopard") or string.find(arg2.Name, "Mammoth") or string.find(arg2.Name, "Dough")) then
+            local fruitName = type(arg2) == "table" and arg2.Name or arg2
+            if fruitName and (string.find(fruitName, "T-Rex") or string.find(fruitName, "Kitsune") or string.find(fruitName, "Leopard") or string.find(fruitName, "Mammoth") or string.find(fruitName, "Dough")) then
                 getgenv().YPosFruit = 7
             else
                 getgenv().YPosFruit = 20
@@ -1727,7 +1745,7 @@ function Hub.Combat_Mobs.bringMob_6089(arg1)
             DeleteIgnoredMob()
         end
     end
-    if DaBringMob then
+    if getgenv().DaBringMob then
         delay(0.1, function()
             getgenv().DaBringMob = false
         end)
@@ -1818,7 +1836,7 @@ State.cachedCFrame_5010 = nil  -- upvalue state cell for [5010]
 -- [5010] Lightweight 50/350-stud mob puller (`DaBringMob`)
 --   Strings : 'Ignored'
 function Hub.Combat_Mobs.bringMobNearby_5010(arg1)
-    if DaBringMob then
+    if getgenv().DaBringMob then
         delay(0.15, function()
             getgenv().DaBringMob = false
         end)
@@ -1869,7 +1887,7 @@ function Hub.Combat_Mobs.bringMobCyborg_57(arg1)
             DeleteIgnoredMob()
         end
     end
-    if DaBringMob then
+    if getgenv().DaBringMob then
         delay(0.1, function()
             getgenv().DaBringMob = false
         end)
@@ -2065,7 +2083,7 @@ function Hub.Combat_Mobs.shootGun_53(arg1, arg2)
         elseif require(ReplicatedStorageModules.CombatUtil):IsGunReloading(v1) then
             return
         end
-        local v2 = getupvalues(require(ReplicatedStorage.Controllers.CombatController).Attack)[9]
+        local v2 = getupvalues and getupvalues(require(ReplicatedStorage.Controllers.CombatController).Attack)[9]
         if type(v2) ~= "function" then
             return
         end
@@ -2154,8 +2172,9 @@ function Hub.Quests_Farm.initQuestEnemySpawns_8062()
                 end
             end
         end
-        if string.find(game:GetService("Workspace")._WorldOrigin.EnemySpawns:GetChildren()[1].Name, "Lv.") then
-            for _, val_5 in pairs(getnilinstances()) do
+        local firstSpawn = game:GetService("Workspace")._WorldOrigin.EnemySpawns:GetChildren()[1]
+        if firstSpawn and string.find(firstSpawn.Name, "Lv.") then
+            for _, val_5 in pairs(getnilinstances and getnilinstances() or {}) do
                 if table.find(list_2, tostring(val_5.Name:gsub(" %pLv. %d+%p", ""))) then
                     if list[val_5.Name] == nil then
                         list[val_5.Name] = false
@@ -2163,7 +2182,7 @@ function Hub.Quests_Farm.initQuestEnemySpawns_8062()
                 end
             end
         else
-            for _, val_6 in pairs(getnilinstances()) do
+            for _, val_6 in pairs(getnilinstances and getnilinstances() or {}) do
                 if table.find(list_2, val_6.Name) then
                     if list[val_6.Name] == nil then
                         list[val_6.Name] = false
@@ -2425,7 +2444,8 @@ function Hub.Quests_Farm.detectNpc_59(arg1)
         end
     end
     if not res_2 then
-        return NPCManager.getNPCsByName(arg1)[1]._modelState._instance
+        local npcs = NPCManager and NPCManager.getNPCsByName and NPCManager.getNPCsByName(arg1)
+        return npcs and npcs[1] and npcs[1]._modelState and npcs[1]._modelState._instance or nil
     end
     return res_2, bestDist
 end
@@ -2440,9 +2460,14 @@ function Hub.Quests_Farm.farmSelectedMobs_15045()
         return
     end
     local list = {}
+    if type(Settings["Select Mob"]) ~= "table" or next(Settings["Select Mob"]) == nil then
+        return
+    end
     for idx, val in next, Settings["Select Mob"], nil do
-        val = idx:gsub(" %pLv. %d+%p", "")
-        table.insert(list, val)
+        if type(idx) == "string" then
+            val = idx:gsub(" %pLv. %d+%p", "")
+            table.insert(list, val)
+        end
     end
     local mob = DetectMob(list)
     if mob then
@@ -2573,12 +2598,12 @@ function Hub.Quests_Farm.autoCraftVolcanicMagnet_11814()
         if Settings["Auto Crafting Volcanic Magnet"] then
             SaveSettings("Auto Crafting Volcanic Magnet", false)
             UI.CreateNoti({Title = "Banana Cat Hub", Desc = "Done Craft Volcanic Magnet", ShowTime = 5})
-            ToggleAutoCraftingVolcanicMagnet:SetStage(false)
+            if ToggleAutoCraftingVolcanicMagnet and ToggleAutoCraftingVolcanicMagnet.SetStage then ToggleAutoCraftingVolcanicMagnet:SetStage(false) end
         end
     else
         if CheckCountItem("Scrap Metal", 10) then
             if not CheckCountItem("Blaze Ember", 15) then
-                local replicatedStorage = workspace.NPCs:FindFirstChild("Dragon Hunter") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Dragon Hunter") or NPCManager.getNPCsByName("Dragon Hunter")[1]._modelState._instance
+                local replicatedStorage = workspace.NPCs:FindFirstChild("Dragon Hunter") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Dragon Hunter") or (NPCManager.getNPCsByName("Dragon Hunter")[1] and NPCManager.getNPCsByName("Dragon Hunter")[1]._modelState._instance)
                 if getgenv().QuestHunterDragon then
                     local v1 = DetectEmberTemplate()
                     if v1 then
@@ -2687,7 +2712,7 @@ function Hub.Quests_Farm.autoCraftVolcanicMagnet_11814()
                             until (if v4 then not v4.Parent else not v4) or not Settings["Auto Crafting Volcanic Magnet"] or v1 or v4:GetAttribute("AlreadyDestroyedClient") or tick() - startTime >= 15
                         end
                     end
-                elseif LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
+                elseif replicatedStorage and LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
                     toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
                 else
                     local replicatedStorage_2 = game:GetService("ReplicatedStorage"):WaitForChild("Modules"):WaitForChild("Net"):WaitForChild("RF/DragonHunter"):InvokeServer(unpack({[1] = {Context = "Check"}}))
@@ -2754,19 +2779,19 @@ Hub.ByKey[11814] = Hub.Quests_Farm.autoCraftVolcanicMagnet_11814
 --   Settings: 'Kill All Boss', 'Select Boss', 'Select Weapon', 'Kill Boss', 'Hop Server Find Boss'
 --   Strings : 'Kill All Boss', 'Select Boss', 'Select Weapon', 'Blox Fruit', 'Kill Boss'
 function Hub.Quests_Farm.farmBosses_11583()
-    local _ = if Settings["Kill All Boss"] then CheckNameBoss(TableBoss()) else CheckNameBoss(Settings["Select Boss"])
-    if _vmUpvals then
+    local boss = if Settings["Kill All Boss"] then CheckNameBoss(TableBoss()) else CheckNameBoss(Settings["Select Boss"])
+    if boss then
         while true do
             wait()
-            sizepart(_vmUpvals)
+            sizepart(boss)
             if Settings["Select Weapon"] == "Blox Fruit" then
-                toTarget(CFrame.new(_vmUpvals.HumanoidRootPart.Position) * CFrame.new(-7, getgenv().YPosFruit or 20, 0))
+                toTarget(CFrame.new(boss.HumanoidRootPart.Position) * CFrame.new(-7, getgenv().YPosFruit or 20, 0))
             else
-                toTarget(CFrame.new(_vmUpvals.HumanoidRootPart.Position) * CFrame.new(7, 20, 0))
+                toTarget(CFrame.new(boss.HumanoidRootPart.Position) * CFrame.new(7, 20, 0))
             end
-            ClickM1(_vmUpvals)
+            ClickM1(boss)
             UsedualFlock()
-            local isAlive = IsMobAlive(_vmUpvals)
+            local isAlive = IsMobAlive(boss)
             if if isAlive then not Settings["Kill Boss"] else not isAlive then
                 break
             end
@@ -2823,7 +2848,8 @@ Hub.ByKey[484] = Hub.Quests_Farm.getNearestNpcStepDist_484
 --   Strings : 'Lv.', ' %pLv. %d+%p', 'Part'
 function Hub.Quests_Farm.findNearestMobSpawn_47(arg1, arg2, arg3, arg4)
     local list, v1 = {}, if string.find(arg1, "Lv.") then arg1:gsub(" %pLv. %d+%p", "") else nil
-    for idx, val in pairs(TableMobSpawn) do
+    local spawns = (type(getgenv().TableMobSpawn) == "table" and #getgenv().TableMobSpawn > 0) and getgenv().TableMobSpawn or TableMobSpawn or {}
+    for idx, val in pairs(spawns) do
         idx = if string.find(val.Name, "Lv.") then val.Name:gsub(" %pLv. %d+%p", "") else nil
         if val:IsA("Part") then
             if idx and idx == arg1 then
@@ -3351,7 +3377,12 @@ function Hub.Sea_Leviathan.autoSeaEvent_5218(arg1)
     local boat = checkboat()
     if Settings["Auto Sea Event With Friend"] then
         if Settings["Auto Sea Event"] then
-            toTarget(game:GetService("Players")[Settings["Select Friend"]].Character.HumanoidRootPart.CFrame)
+            local friendName = Settings["Select Friend"]
+            local friend = friendName and friendName ~= "" and game:GetService("Players"):FindFirstChild(friendName)
+            local friendHrp = friend and friend.Character and friend.Character:FindFirstChild("HumanoidRootPart")
+            if friendHrp then
+                toTarget(friendHrp.CFrame)
+            end
             return
         end
     end
@@ -3381,7 +3412,7 @@ function Hub.Sea_Leviathan.autoSeaEvent_5218(arg1)
             toTarget(v2)
         else
             local settingVal = Settings["Select Boat"]
-            if not settingVal then
+            if not settingVal or settingVal == "" then
                 WarnOnce("SelectBoat", "Chon thuyen o Sea Event > Select Boat truoc da.")
                 return
             end
@@ -3831,7 +3862,7 @@ function Hub.Islands_Events.findPrehistoricIsland_10573()
             getgenv().TweenBoat:Cancel()
         end
         UI.CreateNoti({Title = "Banana Cat Hub", Desc = "Prehistoric Island Spawned", ShowTime = 5})
-        ToggleAutoFindPrehistoricIsland:SetStage(false)
+        if ToggleAutoFindPrehistoricIsland and ToggleAutoFindPrehistoricIsland.SetStage then ToggleAutoFindPrehistoricIsland:SetStage(false) end
         wait(5)
     end
 end
@@ -4067,7 +4098,7 @@ function Hub.Islands_Events.runPrehistoricFull_10961()
             end
             if CheckCountItem("Scrap Metal", 10) then
                 if not CheckCountItem("Blaze Ember", 15) then
-                    local replicatedStorage = workspace.NPCs:FindFirstChild("Dragon Hunter") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Dragon Hunter") or NPCManager.getNPCsByName("Dragon Hunter")[1]._modelState._instance
+                    local replicatedStorage = workspace.NPCs:FindFirstChild("Dragon Hunter") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Dragon Hunter") or (NPCManager.getNPCsByName("Dragon Hunter")[1] and NPCManager.getNPCsByName("Dragon Hunter")[1]._modelState._instance)
                     if getgenv().QuestHunterDragon then
                         local v12 = DetectEmberTemplate()
                         if v12 then
@@ -4172,7 +4203,7 @@ function Hub.Islands_Events.runPrehistoricFull_10961()
                                 until (if v16 then not v16.Parent else not v16) or not Settings["Fully Event Prehistoric Island"] or v12 or v16:GetAttribute("AlreadyDestroyedClient") or tick() - startTime_2 >= 15
                             end
                         end
-                    elseif LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
+                    elseif replicatedStorage and LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
                         toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
                     else
                         local replicatedStorage_2 = game:GetService("ReplicatedStorage"):WaitForChild("Modules"):WaitForChild("Net"):WaitForChild("RF/DragonHunter"):InvokeServer(unpack({[1] = {Context = "Check"}}))
@@ -4433,7 +4464,7 @@ function Hub.Islands_Events.autoPrehistoricAndDracoTrial_7988()
     local upv7 = if Upval[7988] then Upval[7988][7] else nil  -- FIXME: VM upvalue slot [7]
     local upv8 = if Upval[7988] then Upval[7988][8] else nil  -- FIXME: VM upvalue slot [8]
     if not Settings["Auto Turn On V4"] then
-        upv1:SetStage(true)
+        if upv1 and upv1.SetStage then upv1:SetStage(true) end
     end
     if not Settings["Auto Choose Gears"] then
         if getgenv().ToggleAutoChooseGears then
@@ -4688,7 +4719,7 @@ function Hub.Islands_Events.autoPrehistoricAndDracoTrial_7988()
                     end
                     if CheckCountItem("Scrap Metal", 10) then
                         if not CheckCountItem("Blaze Ember", 15) then
-                            local replicatedStorage = workspace.NPCs:FindFirstChild("Dragon Hunter") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Dragon Hunter") or NPCManager.getNPCsByName("Dragon Hunter")[1]._modelState._instance
+                            local replicatedStorage = workspace.NPCs:FindFirstChild("Dragon Hunter") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Dragon Hunter") or (NPCManager.getNPCsByName("Dragon Hunter")[1] and NPCManager.getNPCsByName("Dragon Hunter")[1]._modelState._instance)
                             if getgenv().QuestHunterDragon then
                                 local v19 = DetectEmberTemplate()
                                 if v19 then
@@ -4797,7 +4828,7 @@ function Hub.Islands_Events.autoPrehistoricAndDracoTrial_7988()
                                         until (if v23 then not v23.Parent else not v23) or not Settings["Fully Trial Draco"] or v19 or v23:GetAttribute("AlreadyDestroyedClient") or tick() - startTime_2 >= 15
                                     end
                                 end
-                            elseif LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
+                            elseif replicatedStorage and LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
                                 toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
                             else
                                 local replicatedStorage_2 = game:GetService("ReplicatedStorage"):WaitForChild("Modules"):WaitForChild("Net"):WaitForChild("RF/DragonHunter"):InvokeServer(unpack({[1] = {Context = "Check"}}))
@@ -4976,7 +5007,7 @@ function Hub.Islands_Events.autoPullLever_11019()
             toTarget(CFrame.new(28282.5703125, 14896.8505859375, 105.1042709350586))
             return
         end
-        if hasItem.Lever.Lever.CFrame.Z > upv3.Z + upv4 or hasItem.Lever.Lever.CFrame.Z < upv3.Z - upv4 then
+        if hasItem.Lever.Lever.CFrame.Z > (upv3 and upv3.Z or 0) + (upv4 or 100) or hasItem.Lever.Lever.CFrame.Z < (upv3 and upv3.Z or 0) - (upv4 or 100) then
             if (LocalPlayer.Character.HumanoidRootPart.Position - hasItem.Lever.Part.Position).Magnitude > 10 then
                 toTarget(hasItem.Lever.Part.CFrame)
             else
@@ -5169,7 +5200,7 @@ function Hub.Islands_Events.hopKitsuneIsland_7667()
             toTarget(v3)
         else
             local settingVal = Settings["Select Boat"]
-            if not settingVal then
+            if not settingVal or settingVal == "" then
                 WarnOnce("SelectBoat", "Chon thuyen o Sea Event > Select Boat truoc da.")
                 return
             end
@@ -5268,11 +5299,11 @@ Hub.ByKey[7814] = Hub.Races_Trials.autoRaceV2V3_7814
 function Hub.Races_Trials.autoDojoAndTrainDraco_1719()
     local upv3 = if Upval[1719] then Upval[1719][3] else nil  -- FIXME: VM upvalue slot [3]
     local ThreatState = if Upval[1719] then Upval[1719][5] else nil  -- FIXME: VM upvalue slot [5]
-    local v1, v2 = QuestDojoTrainer(), CFrame.new(5868.453125, 1207.7784423828125, 870.819580078125) * CFrame.new(0, 4, -2)
+    local v1, v2 = QuestDojoTrainer and QuestDojoTrainer() or nil, CFrame.new(5868.453125, 1207.7784423828125, 870.819580078125) * CFrame.new(0, 4, -2)
     if getgenv().QuestTrainer then
         if getgenv().QuestTrainer.BeltName == "White" and getgenv().QuestTrainer.CountKillMob < 20 then
             SaveSettings("QuestDojo", true)
-            local v3 = upv3()
+            local v3 = upv3 and upv3() or nil
             local v4 = GetNameDoubleQuest() or typeof(v3) == "Instance" and v3.Text or ""
             if v3 then
                 local mob = DetectMob(v4)
@@ -5286,7 +5317,7 @@ function Hub.Races_Trials.autoDojoAndTrainDraco_1719()
                         if game:GetService("Players").LocalPlayer.PlayerGui.TransformationHUD.ImageLabel.Visible and (Settings["Auto Finish Train Quest"] or Settings["Auto Finish Train Draco Quest"]) then
                             toTarget(CFrame.new(mob.HumanoidRootPart.Position) * CFrame.new(7, 20, 0))
                         elseif Settings["Select Weapon"] == "Blox Fruit" then
-                            toTarget(CFrame.new(mob.HumanoidRootPart.Position) * CFrame.new(-7, getgenv().YPosFruit, 0))
+                            toTarget(CFrame.new(mob.HumanoidRootPart.Position) * CFrame.new(-7, getgenv().YPosFruit or 20, 0))
                         else
                             toTarget(CFrame.new(mob.HumanoidRootPart.Position) * CFrame.new(7, 20, 0))
                         end
@@ -5318,14 +5349,14 @@ function Hub.Races_Trials.autoDojoAndTrainDraco_1719()
                     end
                 end
             else
-                TakeQuestLevel()
+                if TakeQuestLevel then TakeQuestLevel() end
             end
         elseif getgenv().QuestTrainer.BeltName == "White" and getgenv().QuestTrainer.CountKillMob >= 20 then
             SaveSettings("QuestDojo", false)
             getgenv().QuestTrainer = nil
         elseif getgenv().QuestTrainer.BeltName == "Yellow" and getgenv().QuestTrainer.CountKillMob < 5 then
             SaveSettings("QuestDojo", true)
-            local v6, boat = DetectQuestSeaDragon(), checkboat()
+            local v6, boat = DetectQuestSeaDragon and DetectQuestSeaDragon() or nil, checkboat()
             if v6 then
                 repeat
                     task.wait()
@@ -5377,7 +5408,7 @@ function Hub.Races_Trials.autoDojoAndTrainDraco_1719()
             SaveSettings("QuestDojo", true)
             local v9 = DetectEliteHunter()
             if v9 then
-                StackFarm = false
+                getgenv().StackFarm = false
                 if os.time() - (EliteQuestAt or 0) > 180 then
                     EliteQuestAt = os.time()
                     game:GetService("ReplicatedStorage").Remotes.CommF_:InvokeServer("EliteHunter")
@@ -5477,7 +5508,7 @@ function Hub.Races_Trials.autoDojoAndTrainDraco_1719()
             elseif ThreatState.AvoidThreat then
                 local v15 = ThreatState.AvoidThreat.Parent
                 local health = if v15 then ThreatState.AvoidThreat:FindFirstChild("Health") and ThreatState.AvoidThreat.Health.Value <= 0 else not v15
-                if P then
+                if health then
                     ThreatState.AvoidThreat = nil
                     ThreatState.AvoidTarget = nil
                 elseif ThreatState.AvoidThreat:FindFirstChildWhichIsA("Humanoid") then
@@ -5756,6 +5787,9 @@ function Hub.Races_Trials.autoUpgradeRaceV2V3_7725()
         end
         v5 = game:GetService("Players").LocalPlayer.Data.Race.Value .. v1
         if v5 == "Human V2" then
+            BlBossHuman = BlBossHuman or {}
+            O = O or nil
+            F = F or nil
             local v6 = table.find(BlBossHuman, "Jeremy")
             local v7, res = if v6 then not v6 else CheckNameBoss("Jeremy")
             if O then
@@ -5875,12 +5909,12 @@ function Hub.Races_Trials.fishmanTrialLoop_889()
         return
     end
     local _ = if game:GetService("Workspace")._WorldOrigin.Locations:FindFirstChild("Trial of Water") then game:GetService("Workspace")._WorldOrigin.Locations:FindFirstChild("Trial of Water") else nil
-    if _vmUpvals then
+    if _ then
         local iterFn, workspace, res = next, game:GetService("Workspace").SeaBeasts:GetChildren()
         for _, val in iterFn, workspace, res do
             if string.find(val.Name, "SeaBeast") then
                 if val:FindFirstChild("HumanoidRootPart") then
-                    if (val.HumanoidRootPart.Position - _vmUpvals.Position).Magnitude <= 1500 then
+                    if (val.HumanoidRootPart.Position - _.Position).Magnitude <= 1500 then
                         if val.Health.Value > 0 then
                             return val
                         end
@@ -6080,7 +6114,7 @@ function Hub.Races_Trials.autoMultiTrial_11350()
                     end
                     local players_2 = game:GetService("Players").LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible
                     local workspace_3 = if players_2 then LocalPlayer:DistanceFromCharacter(game:GetService("Workspace")._WorldOrigin.Locations:FindFirstChild("Trial of Speed").Position) > 1000 else not players_2
-                    if y then
+                    if workspace_3 then
                         break
                     end
                 end
@@ -6108,7 +6142,7 @@ function Hub.Races_Trials.autoMultiTrial_11350()
                     end
                     v7 = game:GetService("Players").LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible
                     local workspace_4 = if v7 then LocalPlayer:DistanceFromCharacter(game:GetService("Workspace")._WorldOrigin.Locations:FindFirstChild("Trial of Carnage").Position) > 1000 else not v7
-                    if y then
+                    if workspace_4 then
                         break
                     end
                 end
@@ -6146,7 +6180,7 @@ function Hub.Races_Trials.autoMultiTrial_11350()
         if not Settings["Multi Trial"] then
             if not Settings["Auto Reset Character"] then
                 Settings["Auto Trial"] = false
-                ToggleAutoTrial:SetStage(false)
+                if ToggleAutoTrial and ToggleAutoTrial.SetStage then ToggleAutoTrial:SetStage(false) end
             end
         end
         getgenv().VerifyTrial = false
@@ -6214,10 +6248,10 @@ function Hub.Races_Trials.autoGetCyborg_11495()
                 fireclickdetector(game:GetService("Workspace").Map.CircleIsland.RaidSummon.Button.Main.ClickDetector)
             until not DetectItemPlr("Fist of Darkness")
             wait(0.5)
-            ToggleAutoGetFullyCyborg:SetStage(false)
+            if ToggleAutoGetFullyCyborg and ToggleAutoGetFullyCyborg.SetStage then ToggleAutoGetFullyCyborg:SetStage(false) end
             State.cachedTarget_11495 = true
         else
-            if State.upvState_11495_4 >= 20 then
+            if (State.upvState_11495_4 or 0) >= 20 then
                 if Settings["Auto Get Cyborg Hop Collect Chest"] then
                     if not getgenv().DelayHop then
                         task.delay(5, function()
@@ -6236,7 +6270,7 @@ function Hub.Races_Trials.autoGetCyborg_11495()
             end
             local v1 = GetNearestChest()
             if v1 then
-                State.upvState_11495_4 += 1
+                State.upvState_11495_4 = (State.upvState_11495_4 or 0) + 1
                 local v2
                 repeat
                     task.wait()
@@ -6466,29 +6500,33 @@ function Hub.Races_Trials.autoUpgradeDracoV2V3_4581()
         wait(5)
         return
     end
-    local replicatedStorage, v1 = workspace.NPCs:FindFirstChild("Dragon Wizard") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Dragon Wizard") or NPCManager.getNPCsByName("Dragon Wizard")[1]._modelState._instance, getgenv().QuestDraco
+    local replicatedStorage, v1 = workspace.NPCs:FindFirstChild("Dragon Wizard") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Dragon Wizard") or (NPCManager.getNPCsByName("Dragon Wizard")[1] and NPCManager.getNPCsByName("Dragon Wizard")[1]._modelState._instance), getgenv().QuestDraco
     local J = if v1 then getgenv().QuestDraco and not table.find(upv2, getgenv().QuestDraco.AvailableVQuest) else not v1
     if J then
-        if LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
-            toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
+        if not replicatedStorage or LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
+            if replicatedStorage then
+                toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
+            end
         else
             getgenv().QuestDraco = game:GetService("ReplicatedStorage").Modules.Net["RF/InteractDragonQuest"]:InvokeServer({NPC = "Dragon Wizard", Command = "Speak"})
             wait(1)
-            if getgenv().QuestDraco and getgenv().QuestDraco.AvailableVQuest == "V2" or getgenv().QuestDraco.AvailableVQuest == "V3" then
+            if getgenv().QuestDraco and (getgenv().QuestDraco.AvailableVQuest == "V2" or getgenv().QuestDraco.AvailableVQuest == "V3") then
                 game:GetService("ReplicatedStorage").Modules.Net["RF/InteractDragonQuest"]:InvokeServer({NPC = "Dragon Wizard", Command = "Ascension", Action = "Begin"})
                 getgenv().QuestDraco = game:GetService("ReplicatedStorage").Modules.Net["RF/InteractDragonQuest"]:InvokeServer({NPC = "Dragon Wizard", Command = "Speak"})
             end
         end
-    elseif getgenv().QuestDraco.AvailableVQuest == "V2TurnInReady" then
+    elseif getgenv().QuestDraco and getgenv().QuestDraco.AvailableVQuest == "V2TurnInReady" then
         game:GetService("ReplicatedStorage").Modules.Net["RF/InteractDragonQuest"]:InvokeServer({NPC = "Dragon Wizard", Command = "Ascension", Action = "Complete"})
         getgenv().QuestDraco = nil
-    elseif getgenv().QuestDraco.AvailableVQuest == "V3TurnInReady" then
+    elseif getgenv().QuestDraco and getgenv().QuestDraco.AvailableVQuest == "V3TurnInReady" then
         game:GetService("ReplicatedStorage").Modules.Net["RF/InteractDragonQuest"]:InvokeServer({NPC = "Dragon Wizard", Command = "Ascension", Action = "Complete"})
         getgenv().QuestDraco = nil
-    elseif getgenv().QuestDraco.AvailableVQuest == "V2InProgress" then
+    elseif getgenv().QuestDraco and getgenv().QuestDraco.AvailableVQuest == "V2InProgress" then
         if CheckCountItem("Fire Flower", 5) then
-            if LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
-                toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
+            if not replicatedStorage or LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
+                if replicatedStorage then
+                    toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
+                end
             else
                 game:GetService("ReplicatedStorage").Modules.Net["RF/InteractDragonQuest"]:InvokeServer({NPC = "Dragon Wizard", Command = "Ascension", Action = "Complete"})
                 getgenv().QuestDraco = nil
@@ -6537,11 +6575,13 @@ function Hub.Races_Trials.autoUpgradeDracoV2V3_4581()
                 end
             end
         end
-    elseif getgenv().QuestDraco.AvailableVQuest == "V3InProgress" then
+    elseif getgenv().QuestDraco and getgenv().QuestDraco.AvailableVQuest == "V3InProgress" then
         SaveSettings("V3InProgress", true)
         if getgenv().KilledTerroshark then
-            if LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
-                toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
+            if not replicatedStorage or LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
+                if replicatedStorage then
+                    toTarget(replicatedStorage.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
+                end
             else
                 game:GetService("ReplicatedStorage").Modules.Net["RF/InteractDragonQuest"]:InvokeServer({NPC = "Dragon Wizard", Command = "Ascension", Action = "Complete"})
                 getgenv().QuestDraco = nil
@@ -6605,10 +6645,12 @@ function Hub.Weapons_Quests.autoRainbowHaki_12733()
         wait(5)
         return
     end
-    local replicatedStorage = workspace.NPCs:FindFirstChild("Horned Man") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Horned Man") or NPCManager.getNPCsByName("Horned Man")[1]._modelState._instance
+    local replicatedStorage = workspace.NPCs:FindFirstChild("Horned Man") or game:GetService("ReplicatedStorage").NPCs:FindFirstChild("Horned Man") or (NPCManager.getNPCsByName("Horned Man")[1] and NPCManager.getNPCsByName("Horned Man")[1]._modelState._instance)
     if DetectQuestRainBowHaki() then
-        if LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
-            toTarget(replicatedStorage.HumanoidRootPart.CFrame)
+        if not replicatedStorage or LocalPlayer:DistanceFromCharacter(replicatedStorage.HumanoidRootPart.Position) > 8 then
+            if replicatedStorage then
+                toTarget(replicatedStorage.HumanoidRootPart.CFrame)
+            end
         else
             wait(2)
             game.ReplicatedStorage.Remotes.CommF_:InvokeServer("HornedMan", "Bet")
@@ -7116,7 +7158,9 @@ function Hub.Weapons_Quests.autoObsV2_14811()
                     end
                 else
                     GetPart = DetectPartSpawnMob("Marine Commodore")
-                    toTarget(GetPart.CFrame * CFrame.new(0, 60, 0))
+                    if GetPart then
+                        toTarget(GetPart.CFrame * CFrame.new(0, 60, 0))
+                    end
                 end
             else
                 if v4 then
@@ -7145,7 +7189,7 @@ function Hub.Weapons_Quests.guitarPuzzleProgress_504()
                 if CommF:InvokeServer("GuitarPuzzleProgress", "Check").Ghost then
                     if CommF:InvokeServer("GuitarPuzzleProgress", "Check").Trophies then
                         if not CommF:InvokeServer("GuitarPuzzleProgress", "Check").Pipes then
-                            for idx, val in pairs(Pipes) do
+                            for idx, val in pairs(Pipes or {}) do
                                 local v1 = game.workspace.Map["Haunted Castle"]["Lab Puzzle"].ColorFloor.Model[idx]
                                 if v1.BrickColor.Name ~= val then
                                     repeat
@@ -7160,7 +7204,7 @@ function Hub.Weapons_Quests.guitarPuzzleProgress_504()
                             toTarget(CFrame.new(-9530.0126953125, 6.104853630065918, 6054.83349609375))
                         end
                         local v2 = game.workspace.Map["Haunted Castle"].Tablet
-                        for idx_2, val_2 in pairs(BlankTablets) do
+                        for idx_2, val_2 in pairs(BlankTablets or {}) do
                             idx_2 = v2[val_2]
                             if idx_2.Line.Position.X ~= -9707.86328125 then
                                 repeat
@@ -7169,7 +7213,7 @@ function Hub.Weapons_Quests.guitarPuzzleProgress_504()
                                 until idx_2.Line.Position.X == -9707.86328125
                             end
                         end
-                        for idx_3, val_3 in pairs(Trophy) do
+                        for idx_3, val_3 in pairs(Trophy or {}) do
                             local v3 = tostring(game.workspace.Map["Haunted Castle"].Trophies.Quest[val_3].Handle.CFrame):split(", ")[4]
                             val_3 = if v3 == "1" then "90" else if v3 == "-1" then "90" else "180"
                             if not string.find(tostring(v2[idx_3].Line.Rotation.Z), val_3) then
@@ -7433,8 +7477,9 @@ function Hub.Weapons_Quests.autoBartiloMain_91()
             elseif game.ReplicatedStorage.Remotes.CommF_:InvokeServer("ZQuestProgress", "Check") then
                 if game.ReplicatedStorage.Remotes.CommF_:InvokeServer("ZQuestProgress", "Check") == 0 then
                     if (LocalPlayer.Character.HumanoidRootPart.Position - game:GetService("Workspace").Map.IndraIsland.Part.Position).Magnitude > 1000 then
-                        toTarget(cframethangdaubuoiredhead)
-                        if (cframethangdaubuoiredhead.p - LocalPlayer.Character.HumanoidRootPart.Position).Magnitude <= 5 then
+                        local indraPart = game:GetService("Workspace").Map.IndraIsland.Part
+                        toTarget(indraPart.CFrame)
+                        if (indraPart.Position - LocalPlayer.Character.HumanoidRootPart.Position).Magnitude <= 5 then
                             game:GetService("ReplicatedStorage").Remotes.CommF_:InvokeServer("ZQuestProgress", "Begin")
                         end
                     else
@@ -7681,7 +7726,7 @@ function Hub.Weapons_Quests.autoYoruMini_3794()
             local settingVal = Settings["Value Collect Chest to Hop"] or 20
             if not SummonPending() then
                 if State.upvState_3794_2 then
-                    if State.upvState_3794_2 >= settingVal then
+                    if (State.upvState_3794_2 or 0) >= settingVal then
                         if Settings["Auto Yoru Mini (Hop Server)"] then
                             HopServer(nil, SummonPending)
                             return
@@ -7691,7 +7736,7 @@ function Hub.Weapons_Quests.autoYoruMini_3794()
             end
             settingVal = GetNearestChest()
             if settingVal then
-                State.upvState_3794_2 += 1
+                State.upvState_3794_2 = (State.upvState_3794_2 or 0) + 1
                 local v3
                 repeat
                     task.wait()
@@ -7793,7 +7838,7 @@ Hub.ByKey[15229] = Hub.Weapons_Quests.findSpiritFruitMob_15229
 function Hub.Weapons_Quests.autoYama_11803()
     if game.ReplicatedStorage.Remotes.CommF_:InvokeServer("EliteHunter", "Progress") < 30 then
         local v1 = DetectEliteHunter()
-        if string.find(GetQuestText(), v1.Name, 1, true) then
+        if v1 and string.find(GetQuestText(), v1.Name, 1, true) then
             while true do
                 task.wait()
                 sizepart(v1)
@@ -8445,10 +8490,14 @@ function Hub.Raid_Dungeon.autoRaid_7910(arg1)
     if Settings["Account Pick Slot Raid"] then
         if not LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible then
             if not CheckInRaid() then
-                if not NearSlotRaid(workspace.Parent.Parent) then
+                local raidRoot = workspace.Parent and workspace.Parent.Parent
+                if raidRoot and not NearSlotRaid(raidRoot) then
                     local v1 = Random.new():NextNumber(0, 2)
                     task.wait(v1)
-                    toTarget(DetectSlotRaid(workspace.Parent.Parent).Hitbox.CFrame * CFrame.new(0, -2, 0))
+                    local slot = DetectSlotRaid(raidRoot)
+                    if slot and slot.Hitbox then
+                        toTarget(slot.Hitbox.CFrame * CFrame.new(0, -2, 0))
+                    end
                 end
             end
         end
@@ -8459,7 +8508,7 @@ function Hub.Raid_Dungeon.autoRaid_7910(arg1)
             getgenv().waitgoraid = false
         end
         getgenv().buychip = false
-        if DetectMultiStartRaid(workspace.Parent.Parent) then
+        if workspace.Parent and workspace.Parent.Parent and DetectMultiStartRaid(workspace.Parent.Parent) then
             if Settings["Account Buy Chip"] then
                 fireclickdetector(workspace.ClickDetector)
             end
@@ -8617,7 +8666,7 @@ function Hub.Raid_Dungeon.autoChestAndDarkbeard_15212()
     end
     if not SummonPending() then
         if State.upvState_15212_1 then
-            if State.upvState_15212_1 >= settingVal then
+            if (State.upvState_15212_1 or 0) >= settingVal then
                 if Settings["Auto Chest Hop"] then
                     HopServer(nil, SummonPending)
                     return
@@ -8627,7 +8676,7 @@ function Hub.Raid_Dungeon.autoChestAndDarkbeard_15212()
     end
     settingVal = GetNearestChest()
     if settingVal then
-        State.upvState_15212_1 += 1
+        State.upvState_15212_1 = (State.upvState_15212_1 or 0) + 1
         local v1
         repeat
             task.wait()
@@ -8788,7 +8837,7 @@ function Hub.Raid_Dungeon.collectBerries_2049()
     local iterFn, collectionService, res = next, game:GetService("CollectionService"):GetTagged("BerryBush")
     local bestDist, res_2 = math.huge
     for idx, val in iterFn, collectionService, res do
-        if not val.Parent:FindFirstChild("IgnoredBerry") then
+        if val.Parent and not val.Parent:FindFirstChild("IgnoredBerry") and val.Parent:GetAttribute("CFrame") then
             idx = LocalPlayer:DistanceFromCharacter(val.Parent:GetAttribute("CFrame").Position)
             if bestDist > idx then
                 bestDist, res_2 = idx, val
@@ -8809,7 +8858,7 @@ function Hub.Raid_Dungeon.getNearestChest_126()
             if not val:FindFirstChild("Ignored") then
                 idx = LocalPlayer:DistanceFromCharacter(val.Position)
                 if idx < bestDist then
-                    local v1 = i
+                    local v1 = val
                     bestDist, res_2, res_3 = idx, v1, val
                 end
             end
@@ -8879,10 +8928,15 @@ function Hub.Events_ESP.runFishingQuest_73()
         end
     end
     if res and Settings["Select Quest Fishing"] then
-        for idx_2, val_2 in next, Settings["Select Quest Fishing"], nil do
-            if string.find(v1, idx_2) then
-                return true
+        local selected = Settings["Select Quest Fishing"]
+        if type(selected) == "table" then
+            for idx_2, val_2 in next, selected, nil do
+                if type(idx_2) == "string" and string.find(v1, idx_2) then
+                    return true
+                end
             end
+        elseif type(selected) == "string" and string.find(v1, selected) then
+            return true
         end
         return false
     end
@@ -8915,12 +8969,12 @@ Hub.ByKey[1] = Hub.Events_ESP.findPresentBox_1
 --   Strings : 'IntValue', 'Ignored', ' (', ')', 'ESP Berry'
 function Hub.Events_ESP.updateBerryESP_8188()
     local v1, res = DetectBerryESP()
-    if v1 then
+    if v1 and v1.Parent then
         local ignoredTag = Instance.new("IntValue", v1.Parent)
         ignoredTag.Name = "Ignored"
         if not pcall(CreateEspLabel, v1.Parent.WorldPivot.Position, Color3.fromRGB(255, 255, 255), function(cbArg1)
             local v2 = " (" .. math.round(LocalPlayer:DistanceFromCharacter(cbArg1)) .. ")"
-            return res .. v2
+            return (res or v1.Name or "") .. v2
         end, function()
             return v1.Parent and Settings["ESP Berry"] and DetectBerryCFrame(v1:GetAttributes())
         end, function()
@@ -8939,7 +8993,7 @@ Hub.ByKey[8188] = Hub.Events_ESP.updateBerryESP_8188
 --   Strings : 'IntValue', 'Ignored', 'CFrame', ' (', ')'
 function Hub.Events_ESP.updateIslandESP_13611()
     local v1 = DetectIsland()
-    if v1 then
+    if v1 and v1:GetAttribute("CFrame") then
         local ignoredTag = Instance.new("IntValue", v1)
         ignoredTag.Name = "Ignored"
         if not pcall(CreateEspLabel, v1:GetAttribute("CFrame").Position, Color3.fromRGB(255, 255, 255), function(cbArg1)
@@ -9068,7 +9122,7 @@ function Hub.UI_Config.deleteWebSchema_114(arg1, arg2)
         v1(list)
     end)
     wait(0.5)
-    return UploadSchemaToWeb(arg1, arg2)
+    return UploadSchemaToWeb and UploadSchemaToWeb(arg1, arg2) or nil
 end
 Hub.ByKey[114] = Hub.UI_Config.deleteWebSchema_114
 
@@ -9113,7 +9167,10 @@ State.upvState_9128_2 = nil  -- upvalue state cell for [9128]
 --   Strings : 'NotificationStack', '^(.-){item1}(.-)$', 'NotificationTemplate', 'Notification', 'TranslateMe'
 function Hub.UI_Config.hasLocalizedNoti_9128(arg1)
     local upv1 = if Upval[9128] then Upval[9128][1] else nil  -- FIXME: VM upvalue slot [1]
-    local players = game:GetService("Players").LocalPlayer.PlayerGui.Notifications
+    local players = game:GetService("Players").LocalPlayer.PlayerGui:FindFirstChild("Notifications")
+    if not players then
+        return false
+    end
     local notificationStack, v1, res, res_2 = players:FindFirstChild("NotificationStack") or players, upv1[arg1]
     if v1 then
         res, res_2 = v1:match("^(.-){item1}(.-)$")

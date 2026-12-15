@@ -78,12 +78,33 @@ local function installGlobal(name, val, overwrite)
     end
 end
 
+local function installCommFProxy()
+    -- CommF_ may not exist when the script loads; resolve dynamically on every call.
+    local proxy = setmetatable({}, {
+        __index = function(_, key)
+            local cf = getCommF()
+            if cf then
+                local val = cf[key]
+                if type(val) == "function" then
+                    return function(_, ...)
+                        return val(cf, ...)
+                    end
+                end
+                return val
+            end
+            return nil
+        end,
+    })
+    installGlobal("CommF", proxy, true)
+    return proxy
+end
+
 -- PlaceId mapping verified from `bf_main.reconstructed.lua` (Third=CheckPlaceId, Second=CheckPlaceId2, First=CheckPlaceId3).
 Env.CheckPlaceId = 7449423635
 Env.CheckPlaceId2 = 4442272183
 Env.CheckPlaceId3 = 2753915549
 installGlobal("RunService", RunServiceSvc, false)
-installGlobal("CommF", getCommF(), false)
+installCommFProxy()
 installGlobal("Vector2", Vector2, false)
 installGlobal("Random", Random, false)
 installGlobal("coroutine", coroutine, false)
@@ -126,6 +147,10 @@ end
 -- 1. NOCLIP, FLOAT & TWEEN MANAGER (`toTarget`, `TweenManager`, `TweenState`)
 -- ============================================================================
 local activeTweenObj = nil
+local activeTweenTargetCF = nil
+local activeTweenHrp = nil
+local activeTweenStartedAt = 0
+local activeTweenDuration = 0
 local activeFloatVel = nil
 local noclipConn = nil
 
@@ -176,6 +201,10 @@ local function cancelCurrentTweenImpl()
         end)
         activeTweenObj = nil
     end
+    activeTweenTargetCF = nil
+    activeTweenHrp = nil
+    activeTweenStartedAt = 0
+    activeTweenDuration = 0
     Env.Tween = nil
     Env.noclip = false
     local lp = getLocalPlayer()
@@ -191,6 +220,10 @@ local function cancelTweenOnlyImpl()
         end)
         activeTweenObj = nil
     end
+    activeTweenTargetCF = nil
+    activeTweenHrp = nil
+    activeTweenStartedAt = 0
+    activeTweenDuration = 0
     Env.Tween = nil
 end
 
@@ -207,6 +240,7 @@ local function playToTargetTweenImpl(hrp, targetCF, speed, stopDist)
     if dist <= stopR then
         cancelTweenOnlyImpl()
         hrp.CFrame = targetCF
+        hrp.Position = targetCF.Position
         return nil
     end
 
@@ -215,7 +249,18 @@ local function playToTargetTweenImpl(hrp, targetCF, speed, stopDist)
 
     if not TweenService then
         hrp.CFrame = targetCF
+        hrp.Position = targetCF.Position
         return nil
+    end
+
+    -- Reuse an in-flight tween when the target has not moved meaningfully.
+    -- Recreating it every scheduler tick (0.1s) / farm frame cancels progress
+    -- and leaves the character standing still.
+    local now = tick()
+    if activeTweenObj and activeTweenHrp == hrp and activeTweenTargetCF
+        and (targetCF.Position - activeTweenTargetCF.Position).Magnitude <= 20
+        and (now - activeTweenStartedAt) < (activeTweenDuration or 0) then
+        return activeTweenObj
     end
 
     local duration = math.max(dist / spd, 0.05)
@@ -226,6 +271,10 @@ local function playToTargetTweenImpl(hrp, targetCF, speed, stopDist)
     end)
     if ok and tw then
         activeTweenObj = tw
+        activeTweenTargetCF = targetCF
+        activeTweenHrp = hrp
+        activeTweenStartedAt = tick()
+        activeTweenDuration = duration
         Env.Tween = tw
         tw:Play()
         return tw
@@ -249,12 +298,25 @@ local TweenStateImpl = {
     EntranceName = nil,
     EntranceBusyUntil = 0,
     EntranceSuppressedUntil = {},
-    RouteConfig = { Enabled = false, EndpointAllowance = 120 },
+    EntranceFailures = {},
+    RouteConfig = {
+        Enabled = false,
+        EndpointAllowance = 120,
+        TweenSpeed = 275,
+        ReplanDistance = 40,
+        FastTweenRollbackDistance = 30,
+        SpeedFloor = 60,
+        SnapDrift = 12,
+        StepMax = 40,
+        FastTweenRecoveryAcceleration = 400,
+    },
     EnsureFloatForce = ensureFloatForceImpl,
     PlayToTargetTween = playToTargetTweenImpl,
     IsSpecialRoutePoint = function() return false end,
     FindRouteBlocker = function() return nil end,
     HandlePortalBoundary = function() return false end,
+    BackoffFastTween = function() end,
+    BuildRoute = function() return nil end,
 }
 
 local function toTargetImpl(targetCF, instantSnap, _ignoreFruitBusy)
@@ -293,6 +355,7 @@ local function toTargetImpl(targetCF, instantSnap, _ignoreFruitBusy)
     if dist <= snapRadius then
         cancelTweenOnlyImpl()
         hrp.CFrame = destCF
+        hrp.Position = destCF.Position
         return
     end
 
@@ -300,6 +363,7 @@ local function toTargetImpl(targetCF, instantSnap, _ignoreFruitBusy)
     if Settings and Settings["Use Method Teleport"] and dist > 250 and dist < 2500 then
         cancelTweenOnlyImpl()
         hrp.CFrame = destCF
+        hrp.Position = destCF.Position
         return
     end
 
@@ -513,6 +577,24 @@ local function detectMobImpl(nameOrTbl)
             end
         end
     end
+    if not bestMob and not matchAny then
+        -- Fallback: scan descendants in case mobs are nested under sub-folders.
+        local okDesc, desc = pcall(function() return enemies:GetDescendants() end)
+        if okDesc and type(desc) == "table" then
+            for _, mob in ipairs(desc) do
+                if mob ~= enemies and isMobAliveImpl(mob) then
+                    local clean = stripMobLevel(mob.Name)
+                    if wanted[mob.Name] or wanted[clean] then
+                        local dist = myHrp and (mob.HumanoidRootPart.Position - myHrp.Position).Magnitude or 0
+                        if dist < bestDist then
+                            bestDist = dist
+                            bestMob = mob
+                        end
+                    end
+                end
+            end
+        end
+    end
     return bestMob
 end
 
@@ -523,6 +605,16 @@ local function getEnemySpawnsList()
     if spawns then
         for _, child in ipairs(spawns:GetChildren()) do
             table.insert(list, child)
+        end
+    end
+    if #list == 0 and workspace then
+        -- Fallback: some builds nest EnemySpawns under Map or Enemies.
+        local map = workspace:FindFirstChild("Map")
+        local alt = map and map:FindFirstChild("EnemySpawns")
+        if alt then
+            for _, child in ipairs(alt:GetChildren()) do
+                table.insert(list, child)
+            end
         end
     end
     return list
@@ -632,6 +724,19 @@ local function clickM1Impl(target)
             hitPart = part
         end
         table.insert(targets, { part.Parent, part })
+    end
+    -- Ensure the explicit target is always included even when out of blade radius.
+    if hitPart and hitPart.Parent then
+        local found = false
+        for _, entry in ipairs(targets) do
+            if entry[2] == hitPart then
+                found = true
+                break
+            end
+        end
+        if not found then
+            table.insert(targets, { hitPart.Parent, hitPart })
+        end
     end
 
     local rs = ReplicatedStorage or getServiceSafe("ReplicatedStorage")
@@ -764,16 +869,75 @@ local function getQuestTextImpl()
     local pg = lp and lp:FindFirstChild("PlayerGui")
     local main = pg and pg:FindFirstChild("Main")
     local quest = main and main:FindFirstChild("Quest")
-    if not quest or not quest.Visible then
+    if not quest then
         return ""
     end
-    local ok, titleText = pcall(function()
-        return quest.Container.QuestTitle.Title.Text
-    end)
-    if ok and type(titleText) == "string" then
-        return titleText
+    local container = quest:FindFirstChild("Container")
+    if quest.Visible == false then
+        return ""
     end
-    return ""
+    if quest.Visible == nil and container and container.Visible == false then
+        return ""
+    end
+
+    local function readText(inst)
+        if not inst then
+            return nil
+        end
+        local okText, txt = pcall(function()
+            return inst.Text
+        end)
+        if okText and type(txt) == "string" and txt ~= "" then
+            return txt
+        end
+        return nil
+    end
+
+    local candidates = {}
+    if container then
+        local qt = container:FindFirstChild("QuestTitle")
+        if qt then
+            table.insert(candidates, qt:FindFirstChild("Title"))
+            table.insert(candidates, qt)
+        end
+        table.insert(candidates, container:FindFirstChild("Title"))
+        table.insert(candidates, container:FindFirstChild("Text"))
+    end
+    local qt2 = quest:FindFirstChild("QuestTitle")
+    if qt2 then
+        table.insert(candidates, qt2:FindFirstChild("Title"))
+        table.insert(candidates, qt2)
+    end
+    table.insert(candidates, quest:FindFirstChild("Title"))
+    table.insert(candidates, quest:FindFirstChild("Text"))
+
+    for _, inst in ipairs(candidates) do
+        local txt = readText(inst)
+        if txt then
+            return txt
+        end
+    end
+
+    -- Fallback: scan descendants for the first non-empty TextLabel/TextButton.
+    local okDesc, desc = pcall(function()
+        return quest:GetDescendants()
+    end)
+    if okDesc and type(desc) == "table" then
+        for _, inst in ipairs(desc) do
+            local okIs, isText = pcall(function()
+                return inst:IsA("TextLabel") or inst:IsA("TextButton")
+            end)
+            if okIs and isText then
+                local txt = readText(inst)
+                if txt then
+                    return txt
+                end
+            end
+        end
+    end
+
+    -- Quest frame is visible but text path changed; treat as active.
+    return "Active"
 end
 
 local function checkInRaidImpl()
@@ -931,6 +1095,8 @@ end
 -- 4. AUTO-FARM LEVEL QUEST RESOLVER & UTILITY RUNNERS
 -- ============================================================================
 local cachedQuestsModule = nil
+local lastQuestClaimKey = nil
+local lastQuestClaimAt = 0
 
 local function selectQuestForLevel(level)
     if not cachedQuestsModule and ReplicatedStorage and ReplicatedStorage:FindFirstChild("Quests") then
@@ -951,28 +1117,55 @@ local function selectQuestForLevel(level)
     local spawnNames = {}
     for _, sp in ipairs(getEnemySpawnsList()) do
         spawnNames[stripMobLevel(sp.Name)] = sp
+        spawnNames[sp.Name] = sp
     end
 
     for questName, tiers in pairs(cachedQuestsModule) do
         if type(tiers) == "table" and questName ~= "BartiloQuest" and questName ~= "CitizenQuest" then
             for qId, data in pairs(tiers) do
-                if type(data) == "table" and tonumber(data.LevelReq) and data.LevelReq <= lpLevel and type(data.Task) == "table" then
+                local req = type(data) == "table" and tonumber(data.LevelReq) or nil
+                if req and req <= lpLevel and type(data.Task) == "table" then
                     local targetMob = nil
-                    for mobName, count in pairs(data.Task) do
-                        if count and count >= 1 then
-                            targetMob = mobName
-                            break
+                    local directMob = data.Task.MobName or data.Task.Name or data.Task.Mob
+                    if type(directMob) == "string" and directMob ~= "" then
+                        targetMob = directMob
+                    end
+                    if not targetMob then
+                        for mobName, count in pairs(data.Task) do
+                            if type(mobName) == "string" and mobName ~= ""
+                                and mobName ~= "MobName" and mobName ~= "Name" and mobName ~= "Mob"
+                                and mobName ~= "Count" and mobName ~= "Amount" then
+                                if type(count) == "number" and count >= 1 then
+                                    targetMob = mobName
+                                    break
+                                elseif type(count) == "table" then
+                                    local c = tonumber(count.Count or count.Amount or count[2] or 1)
+                                    if c and c >= 1 then
+                                        targetMob = mobName
+                                        break
+                                    end
+                                end
+                            elseif type(mobName) == "number" and type(count) == "string" and count ~= "" then
+                                targetMob = count
+                                break
+                            elseif type(mobName) == "number" and type(count) == "table" then
+                                local nested = count.MobName or count.Name or count.Mob or count[1]
+                                if type(nested) == "string" and nested ~= "" then
+                                    targetMob = nested
+                                    break
+                                end
+                            end
                         end
                     end
                     -- Filter to current Sea using EnemySpawns or GuideModule presence
                     if targetMob and (next(spawnNames) == nil or spawnNames[stripMobLevel(targetMob)] or spawnNames[targetMob]) then
-                        if data.LevelReq > bestReq then
-                            bestReq = data.LevelReq
+                        if req > bestReq then
+                            bestReq = req
                             bestEntry = {
                                 QuestName = questName,
                                 Id = qId,
                                 MobName = targetMob,
-                                LevelReq = data.LevelReq,
+                                LevelReq = req,
                                 Pos = nil,
                             }
                         end
@@ -987,11 +1180,37 @@ local function selectQuestForLevel(level)
         pcall(function()
             local guide = require(ReplicatedStorage.GuideModule)
             if type(guide) == "table" and type(guide.Data) == "table" and type(guide.Data.NPCList) == "table" then
+                local function toCFrame(pos)
+                    if typeof(pos) == "CFrame" then
+                        return pos
+                    elseif typeof(pos) == "Vector3" then
+                        return CFrame.new(pos)
+                    elseif type(pos) == "table" and pos.X and pos.Y and pos.Z then
+                        return CFrame.new(pos.X, pos.Y, pos.Z)
+                    end
+                    return nil
+                end
                 for _, npcData in pairs(guide.Data.NPCList) do
                     if type(npcData) == "table" and type(npcData.Levels) == "table" then
+                        local matched = false
                         for _, lvl in ipairs(npcData.Levels) do
-                            if lvl == bestEntry.LevelReq and npcData.Position then
-                                bestEntry.Pos = CFrame.new(npcData.Position)
+                            if tonumber(lvl) == bestEntry.LevelReq then
+                                matched = true
+                                break
+                            end
+                        end
+                        if not matched then
+                            for _, lvl in pairs(npcData.Levels) do
+                                if tonumber(lvl) == bestEntry.LevelReq then
+                                    matched = true
+                                    break
+                                end
+                            end
+                        end
+                        if matched and npcData.Position then
+                            local cf = toCFrame(npcData.Position)
+                            if cf then
+                                bestEntry.Pos = cf
                                 return
                             end
                         end
@@ -1009,26 +1228,45 @@ local function selectQuestForLevel(level)
     return bestEntry
 end
 
+local function attackMobFallbackImpl()
+    local mob = detectMobImpl({})
+    if mob and mob:FindFirstChild("HumanoidRootPart") then
+        usedualFlockImpl()
+        sizePartImpl(mob)
+        if Env.BringMob then pcall(Env.BringMob, mob) end
+        toTargetImpl(mob.HumanoidRootPart.CFrame * CFrame.new(0, 18, 0))
+        clickM1Impl(mob)
+        return true
+    end
+    local sp = detectPartSpawnMobImpl({}, false)
+    if not sp then
+        local spawns = getEnemySpawnsList()
+        sp = spawns[1]
+    end
+    if sp and sp.CFrame then
+        toTargetImpl(sp.CFrame * CFrame.new(0, 40, 0))
+        return true
+    end
+    return false
+end
+
 function Runtime.runStartFarmStep()
     local lp = getLocalPlayer()
     local level = lp and lp:FindFirstChild("Data") and lp.Data:FindFirstChild("Level") and lp.Data.Level.Value or 1
     local q = selectQuestForLevel(level)
     if not q then
-        local mob = detectMobImpl({})
-        if mob then
-            usedualFlockImpl()
-            sizePartImpl(mob)
-            if Env.BringMob then Env.BringMob(mob) end
-            toTargetImpl(mob.HumanoidRootPart.CFrame * CFrame.new(0, 18, 0))
-            clickM1Impl(mob)
-        end
+        attackMobFallbackImpl()
         return
     end
 
     local activeQuest = getQuestTextImpl()
+    local questKey = tostring(q.QuestName) .. "#" .. tostring(q.Id)
     if activeQuest == "" then
-        if q.Pos then
-            local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+        local recentlyClaimed = lastQuestClaimKey == questKey and lastQuestClaimAt > 0 and (tick() - lastQuestClaimAt) < 2.5
+        if recentlyClaimed then
+            activeQuest = "Active"
+        elseif q.Pos then
+            local hrp = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
             if hrp and (q.Pos.Position - hrp.Position).Magnitude > 12 then
                 toTargetImpl(q.Pos * CFrame.new(0, 4, 2))
             else
@@ -1037,27 +1275,41 @@ function Runtime.runStartFarmStep()
                     pcall(function()
                         cf:InvokeServer("StartQuest", tostring(q.QuestName), q.Id)
                     end)
+                    lastQuestClaimKey = questKey
+                    lastQuestClaimAt = tick()
                     task.wait(0.35)
                 end
             end
+            return
+        else
+            -- No NPC position resolved; fall through to mob/spawn attack.
+            activeQuest = "Active"
         end
-        return
     end
 
     local mob = detectMobImpl(q.MobName)
     if mob then
         while isMobAliveImpl(mob) and Settings and Settings["Start Farm"] do
             task.wait()
+            if not isMobAliveImpl(mob) then
+                break
+            end
+            local mhrp = mob:FindFirstChild("HumanoidRootPart")
+            if not mhrp then
+                break
+            end
             sizePartImpl(mob)
-            if Env.BringMob then Env.BringMob(mob) end
+            if Env.BringMob then pcall(Env.BringMob, mob) end
             usedualFlockImpl()
-            toTargetImpl(mob.HumanoidRootPart.CFrame * CFrame.new(0, 18, 0))
+            toTargetImpl(mhrp.CFrame * CFrame.new(0, 18, 0))
             clickM1Impl(mob)
         end
     else
         local sp = detectPartSpawnMobImpl(q.MobName, false)
         if sp then
             toTargetImpl(sp.CFrame * CFrame.new(0, 40, 0))
+        else
+            attackMobFallbackImpl()
         end
     end
 end
@@ -1396,6 +1648,81 @@ function Runtime.installGlobals(menuOptions, fightingStyleFlags)
         end,
     }, false)
     installGlobal("TableMobSpawn", getEnemySpawnsList(), false)
+    installGlobal("Realm", {
+        safeGetCurrentSeaAsync = function()
+            local pid = game and game.PlaceId
+            if pid == Env.CheckPlaceId3 then return "Sea1" end
+            if pid == Env.CheckPlaceId2 then return "Sea2" end
+            if pid == Env.CheckPlaceId then return "Sea3" end
+            return "Sea1"
+        end,
+    }, false)
+    installGlobal("tryTeleport", function(placeId, _arg1, state)
+        if TeleportService and game then
+            if state then state.done = true end
+            pcall(function() TeleportService:Teleport(placeId, getLocalPlayer()) end)
+        end
+    end, false)
+    installGlobal("WarnOnce", function(key, msg)
+        local seen = Env.__BF_WarnOnce
+        if type(seen) ~= "table" then seen = {}; Env.__BF_WarnOnce = seen end
+        if not seen[key] then
+            seen[key] = true
+            if type(warn) == "function" then warn(msg) else print(msg) end
+        end
+    end, false)
+    installGlobal("TakeQuestLevel", function()
+        if type(Env.runStartFarmStep) == "function" then Env.runStartFarmStep() end
+    end, false)
+    installGlobal("UploadSchemaToWeb", function() return nil end, false)
+    installGlobal("PathFindChest", function() return nil end, false)
+    installGlobal("CheckAbility", function() return true end, false)
+    installGlobal("DetectPartMobBring", function(name, mob)
+        local hrp = mob and mob:FindFirstChild("HumanoidRootPart")
+        return hrp or detectPartSpawnMobImpl(name, false)
+    end, false)
+    installGlobal("getcenter", function(name)
+        local mob = detectMobImpl(name)
+        return mob and mob:FindFirstChild("HumanoidRootPart") and mob.HumanoidRootPart.CFrame or CFrame.new(0, 0, 0)
+    end, false)
+    installGlobal("HoldMob", function(mob, cf)
+        local hrp = mob and mob:FindFirstChild("HumanoidRootPart")
+        if hrp and typeof(cf) == "CFrame" then hrp.CFrame = cf end
+    end, false)
+    installGlobal("ReleaseMob", NoopFunc, false)
+    installGlobal("FreezeMob", NoopFunc, false)
+    installGlobal("ShootGunGeneric", function(target) clickM1Impl(target) end, false)
+    installGlobal("QuestDojoTrainer", function() return nil end, false)
+    installGlobal("DetectQuestSeaDragon", function() return detectMobImpl("Sea Dragon") end, false)
+    installGlobal("AutoMinkV2", NoopFunc, false)
+    installGlobal("AutoFishV2", NoopFunc, false)
+    installGlobal("DetectPlayerAngel", function() return nil end, false)
+    installGlobal("DetectPlayerGhoul", function() return nil end, false)
+    installGlobal("TweenToFlower", function(flower) if flower and flower.CFrame then toTargetImpl(flower.CFrame) end end, false)
+    installGlobal("DetectFireFlower", function() return nil end, false)
+    installGlobal("DetectNameAbility", function() return false end, false)
+    installGlobal("GetHightFloor", function()
+        local lp = getLocalPlayer()
+        return lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+    end, false)
+    installGlobal("IsPointInsideModel", function() return false end, false)
+    installGlobal("GetHitBoxTouch", function() return nil end, false)
+    installGlobal("checkTorch", function() return false end, false)
+    installGlobal("IsMisisngLegHaki", function() return false end, false)
+    installGlobal("TouchPadHaki", NoopFunc, false)
+    installGlobal("DetectRequestSoulGuitar", function() return {}, nil, nil end, false)
+    installGlobal("TourchGood5", function() return nil end, false)
+    installGlobal("TourchEvil5", function() return nil end, false)
+    installGlobal("QuestGood3", NoopFunc, false)
+    installGlobal("QuestGood4", NoopFunc, false)
+    installGlobal("Questgood5", NoopFunc, false)
+    installGlobal("QuestEvil3", NoopFunc, false)
+    installGlobal("QuestEvil4", NoopFunc, false)
+    installGlobal("QuestEvil5", NoopFunc, false)
+    installGlobal("NearSlotRaid", function() return false end, false)
+    installGlobal("doorsaber", function() return false end, false)
+    installGlobal("doortourch", function() return nil end, false)
+    installGlobal("doorcup", function() return false end, false)
     installGlobal("SafeLoad", function(_k, defaultTbl, fn)
         local ok, r = pcall(fn)
         return ok and r or defaultTbl
@@ -1586,7 +1913,11 @@ function Runtime.patchAllUpvalues(hub, menuOptions, fightingStyleFlags)
 
     local npcScanner = {
         GetNearestNPC = function(_, _pos, _r) return { lp and lp.Character or { Position = Vector3.new(0, 0, 0) } } end,
-        GetDistance = function(_, inst) return inst and inst:FindFirstChild("HumanoidRootPart") and inst.HumanoidRootPart or { Position = Vector3.new(0, 0, 0) } end,
+        GetDistance = function(_, inst)
+            local hrp = inst and inst:FindFirstChild("HumanoidRootPart")
+            if hrp then return hrp.Position end
+            return inst and inst.Position or Vector3.new(0, 0, 0)
+        end,
     }
 
     upvalTable[56] = { [1] = selectQuestForLevel, [3] = function() return getQuestTextImpl() ~= "" end, [4] = TweenStateImpl }
@@ -1599,26 +1930,66 @@ function Runtime.patchAllUpvalues(hub, menuOptions, fightingStyleFlags)
     upvalTable[114] = { [1] = "", [2] = HttpService or { UrlEncode = function(_, s) return s end } }
     upvalTable[484] = { [1] = npcScanner }
     upvalTable[577] = { [2] = MobArray }
-    upvalTable[601] = { [1] = EmptyFn }
+    upvalTable[601] = { [1] = function()
+        local lp2 = getLocalPlayer()
+        local char = lp2 and lp2.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp then clearFloatForce(hrp) end
+    end }
     upvalTable[1251] = { [1] = lp }
     upvalTable[1719] = { [3] = function() return nil end, [5] = ThreatState }
     upvalTable[3407] = { [1] = EmptyFn }
-    upvalTable[3596] = { [2] = EmptyFn }
+    upvalTable[3596] = { [2] = function(boat, targetPos)
+        if boat and targetPos then
+            local seat = boat:FindFirstChild("VehicleSeat") or boat.PrimaryPart
+            if seat then
+                local cf = typeof(targetPos) == "CFrame" and targetPos or CFrame.new(targetPos)
+                seat.CFrame = cf
+            end
+        end
+    end }
     upvalTable[4256] = { [2] = SaberTimers }
     upvalTable[4581] = { [2] = {} }
     upvalTable[5040] = { [1] = EmptyFn }
     upvalTable[5205] = {
-        [1] = {}, [2] = 15, [4] = EmptyFn, [5] = EmptyFn, [6] = function() return false end,
+        [1] = {}, [2] = 15,
+        [4] = function(v)
+            Env.noclip = v and true or false
+            local lp2 = getLocalPlayer()
+            local char = lp2 and lp2.Character
+            if char then
+                for _, p in ipairs(char:GetDescendants()) do
+                    if p:IsA("BasePart") then p.CanCollide = not v end
+                end
+            end
+        end,
+        [5] = function() return checkBoatImpl(false) end,
+        [6] = function() return false end,
         [8] = BoatTweenUpv8, [9] = 1, [10] = 150, [11] = 0.5,
     }
-    upvalTable[5218] = { [2] = EmptyFn }
+    upvalTable[5218] = { [2] = function(boat, targetCF, speed)
+        if boat and typeof(targetCF) == "CFrame" then
+            local seat = boat:FindFirstChild("VehicleSeat") or boat.PrimaryPart
+            if seat then
+                local ok, tw = pcall(function()
+                    return TweenService and TweenService:Create(seat, TweenInfo.new(0.1, Enum.EasingStyle.Linear), { CFrame = targetCF })
+                end)
+                if ok and tw then tw:Play() else seat.CFrame = targetCF end
+            end
+        end
+    end }
     upvalTable[5588] = { [1] = function()
         local cf = getCommF()
         if not cf then return {} end
         local ok, r = pcall(function() return cf:InvokeServer("getInventoryWeapons") end)
         return ok and type(r) == "table" and r or {}
     end }
-    upvalTable[7457] = { [1] = {}, [2] = function() return 0 end, [3] = EmptyFn }
+    upvalTable[7457] = { [1] = {}, [2] = function() return 0 end, [3] = function(boat, targetCF)
+        if boat and typeof(targetCF) == "CFrame" then
+            local seat = boat:FindFirstChild("VehicleSeat") or boat.PrimaryPart
+            if seat then seat.CFrame = targetCF end
+        end
+    end }
     upvalTable[7725] = { [4] = {}, [5] = {} }
     upvalTable[7988] = { [1] = (menuOptions and menuOptions["Auto Turn On V4"]), [4] = AimTarget, [7] = YLookup, [8] = MobArray }
     upvalTable[8098] = { [1] = getCachedInventory, [2] = function(s) return s end, [3] = DropThresholds }
@@ -1629,7 +2000,12 @@ function Runtime.patchAllUpvalues(hub, menuOptions, fightingStyleFlags)
     upvalTable[11019] = { [3] = Vector3.new(0, 0, 0), [4] = 100 }
     upvalTable[11814] = { [3] = AimTarget }
     upvalTable[11946] = { [2] = AimTarget }
-    upvalTable[12362] = { [1] = {}, [2] = function() return 0 end, [3] = EmptyFn }
+    upvalTable[12362] = { [1] = {}, [2] = function() return 0 end, [3] = function(boat, targetCF)
+        if boat and typeof(targetCF) == "CFrame" then
+            local seat = boat:FindFirstChild("VehicleSeat") or boat.PrimaryPart
+            if seat then seat.CFrame = targetCF end
+        end
+    end }
     upvalTable[12460] = { [2] = { TouchPortalPart = function(hrp, part) if hrp and part then hrp.CFrame = part.CFrame end end } }
     upvalTable[12523] = { [1] = {} }
     upvalTable[13384] = { [4] = YLookup, [5] = AimTarget }
