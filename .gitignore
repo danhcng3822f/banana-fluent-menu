@@ -1,0 +1,14 @@
+/*
+!.gitignore
+!README.md
+
+!banana/
+banana/*
+!banana/bf_main.fluent_menu.lua
+!banana/bf_main.reconstructed.lua
+!banana/bf_main.functions.lua
+!banana/bf_main.recovery_report.md
+
+!tools/
+tools/*
+!tools/deobfuscate_banana.py
