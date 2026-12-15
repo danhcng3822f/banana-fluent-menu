@@ -623,12 +623,12 @@ local function patchHubUpvalues(hub)
     return true
 end
 
-local function loadHubCore(explicitPath)
-    if type(UserConfig.Hub) == "table" then
+local function loadHubCore(explicitPath, forceLoad)
+    if type(UserConfig.Hub) == "table" and not forceLoad then
         HubCore = UserConfig.Hub
-    elseif type(Env.BananaHub) == "table" then
+    elseif type(Env.BananaHub) == "table" and not forceLoad then
         HubCore = Env.BananaHub
-    elseif UserConfig.AutoLoadHub ~= false then
+    elseif forceLoad or UserConfig.AutoLoadHub ~= false then
         local candidates = {}
         if type(explicitPath) == "string" and explicitPath ~= "" then
             table.insert(candidates, explicitPath)
@@ -1488,7 +1488,7 @@ HomeActions:AddButton({
     Title = "Load / Reload Hub Core",
     Description = "Nap lai banana/bf_main.reconstructed.lua va dong bo Upval",
     Callback = function()
-        local loaded = loadHubCore()
+        local loaded = loadHubCore(nil, true)
         local statusMsg = loaded and "Da ket noi Hub Core (11 modules)!" or "Khong tim thay file core -> dang chay o UI Mode."
         if CoreStatusParagraph and type(CoreStatusParagraph.SetDesc) == "function" then
             pcall(function()

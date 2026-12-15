@@ -6,6 +6,7 @@ Static reconstruction of the **Banana Cat Hub** (`bf_main.lua`) lifted functions
 
 | File | Description |
 | --- | --- |
+| [`loader.lua`](loader.lua) | **Single-call entrypoint** that fetches/loads `bf_main.reconstructed.lua` and launches `bf_main.fluent_menu.lua` together. |
 | [`banana/bf_main.fluent_menu.lua`](banana/bf_main.fluent_menu.lua) | Standalone **Fluent** UI menu (10 tabs, 158 `Settings` controls, `SaveManager` / `InterfaceManager`, Banana-to-Fluent adapter for `Options`, `CreateNoti`, `HoldSkillsSection`, `SelectSkillsSection`, 6 `:SetStage()` handles, `Upval[67][1]` flags, and `pcall`-guarded `Hub.*` scheduler). |
 | [`banana/bf_main.reconstructed.lua`](banana/bf_main.reconstructed.lua) | Readable static reconstruction grouping all 132 lifted functions into 11 `Hub.*` modules + `Hub.ByKey`. |
 | [`banana/bf_main.functions.lua`](banana/bf_main.functions.lua) | Raw uncurried Lua output of the 132 lifted closures. |
@@ -14,13 +15,17 @@ Static reconstruction of the **Banana Cat Hub** (`bf_main.lua`) lifted functions
 
 ## Usage
 
-Run `banana/bf_main.fluent_menu.lua` inside a Roblox Lua executor supporting `game:HttpGet` (for `dawid-scripts/Fluent`) and optional `isfile`/`readfile` to auto-load `banana/bf_main.reconstructed.lua`:
+Run everything with a single `loadstring` call inside a Roblox Lua executor supporting `game:HttpGet`:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/thespikevolleyball8888-debug/banana-fluent-menu/main/loader.lua"))()
+```
+
+You can also launch only the Fluent UI directly (auto-loading `banana/bf_main.reconstructed.lua` from executor workspace if present, otherwise running UI Mode):
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/thespikevolleyball8888-debug/banana-fluent-menu/main/banana/bf_main.fluent_menu.lua"))()
 ```
-
-If `banana/bf_main.reconstructed.lua` is present locally in the executor workspace (or passed via `getgenv().BananaHub`), the menu binds toggles directly to the corresponding `Hub.*` runners and patches `Upval` entries when `debug.getupvalue` / `getupvalue` is available; otherwise it launches cleanly in standalone UI + `Settings` mode.
 
 ## Notes
 

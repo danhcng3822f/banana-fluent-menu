@@ -1,6 +1,7 @@
 /*
 !.gitignore
 !README.md
+!loader.lua
 
 !banana/
 banana/*
