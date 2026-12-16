@@ -1325,7 +1325,18 @@ function Runtime.runStartFarmStep()
     else
         local sp = detectPartSpawnMobImpl(q.MobName, false)
         if sp then
-            toTargetImpl(sp.CFrame * CFrame.new(0, 40, 0))
+            -- Low-level quest spawns sit thousands of studs away. Tweening there
+            -- at ~275 studs/s gives streaming ~10s to delete the target part
+            -- mid-flight, so the character never arrives. Snap instead.
+            local hrp = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+            if hrp and (sp.Position - hrp.Position).Magnitude > 80 then
+                local dest = sp.CFrame * CFrame.new(0, 12, 0)
+                cancelTweenOnlyImpl()
+                hrp.CFrame = dest
+                hrp.Position = dest.Position
+            else
+                toTargetImpl(sp.CFrame * CFrame.new(0, 8, 0), true)
+            end
         else
             attackMobFallbackImpl()
         end
