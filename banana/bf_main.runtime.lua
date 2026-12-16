@@ -319,13 +319,14 @@ local TweenStateImpl = {
     BuildRoute = function() return nil end,
 }
 
--- A plain `hrp.CFrame = dest` gets reconciled back: the Humanoid keeps driving
--- the root and the server accepts only ~16 studs of displacement per frame,
--- anything further is rewound -> the character "snaps back" (giat lai).
--- So walk the root toward the target in repeated Heartbeat writes, <=250 studs
--- each, and stop once the residual is under 5 studs or the budget runs out.
-local HOP_MAX = 250
-local HOP_FRAMES = 180
+-- Why direct `hrp.CFrame = dest` "snaps back" (giat lai): writing the root
+-- teleports it in one frame, but the character controller only reconciles a
+-- small per-frame displacement and rewinds the rest, so the character visibly
+-- jumps forward then is pulled back to the server-approved spot.
+-- A linear tween emits many small accepted steps instead, so it is the path
+-- that actually sticks. Push it fast (default 1200 studs/s) so it still lands
+-- inside the streaming window.
+local TELEPORT_SPEED = 1200
 
 local function hardTeleportImpl(hrp, hum, destCF)
     if not hrp or not hrp.Parent or typeof(destCF) ~= "CFrame" then
@@ -333,69 +334,45 @@ local function hardTeleportImpl(hrp, hum, destCF)
     end
     cancelTweenOnlyImpl()
 
-    local rot = destCF - destCF.Position
-    local prevState = nil
-    if hum then
-        pcall(function() prevState = hum:GetState() end)
-        pcall(function() hum.PlatformStand = true end)
-        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
-    end
-
-    local function freeze()
+    local dist = (destCF.Position - hrp.Position).Magnitude
+    if dist <= 8 then
         pcall(function()
             hrp.AssemblyLinearVelocity = Vector3.zero
             hrp.AssemblyAngularVelocity = Vector3.zero
         end)
-        pcall(function() hrp.Velocity = Vector3.zero end)
-    end
-
-    local function put(cf)
-        if hrp.Parent then
-            freeze()
-            hrp.CFrame = cf
-            hrp.Position = cf.Position
-        end
-    end
-
-    local function restore()
-        if hum then
-            pcall(function() hum.PlatformStand = false end)
-            if prevState then pcall(function() hum:ChangeState(prevState) end) end
-        end
-    end
-
-    if not (RunServiceSvc and RunServiceSvc.Heartbeat) then
-        put(destCF)
-        restore()
+        hrp.CFrame = destCF
+        hrp.Position = destCF.Position
         return true
     end
 
-    local frames = 0
-    local conn
-    conn = RunServiceSvc.Heartbeat:Connect(function()
-        frames = frames + 1
-        if not hrp.Parent then
-            if conn then pcall(function() conn:Disconnect() end) end
-            return
+    if not (RunServiceSvc and RunServiceSvc.Heartbeat) then
+        hrp.CFrame = destCF
+        hrp.Position = destCF.Position
+        return true
+    end
+
+    local prevState = nil
+    if hum then
+        pcall(function() prevState = hum:GetState() end)
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
+    end
+
+    local speed = TELEPORT_SPEED
+    if Settings and Settings["FastTween (risk)"] then
+        speed = 1800
+    end
+    playToTargetTweenImpl(hrp, destCF, speed, 6)
+
+    -- Re-assert once the tween should be done so a partially-reconciled tick
+    -- does not leave the character short of the target.
+    task.delay(math.max(0.2, dist / speed) + 0.05, function()
+        if not hrp.Parent then return end
+        local rem = (destCF.Position - hrp.Position).Magnitude
+        if rem > 40 then
+            playToTargetTweenImpl(hrp, destCF, speed, 6)
         end
-        local rem = destCF.Position - hrp.Position
-        local dist = rem.Magnitude
-        if dist <= 5 then
-            put(destCF)
-            if conn then pcall(function() conn:Disconnect() end) end
-            restore()
-            return
-        end
-        local step = math.min(dist, HOP_MAX)
-        put(CFrame.new(hrp.Position + rem.Unit * step) * rot)
-        if frames >= HOP_FRAMES then
-            if conn then pcall(function() conn:Disconnect() end) end
-            restore()
-            -- Still short: hand the remainder to the tween so it converges
-            -- instead of leaving the character parked mid-way.
-            if (destCF.Position - hrp.Position).Magnitude > 40 then
-                playToTargetTweenImpl(hrp, destCF, 350, 6)
-            end
+        if hum then
+            if prevState then pcall(function() hum:ChangeState(prevState) end) end
         end
     end)
     return true
