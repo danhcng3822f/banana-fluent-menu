@@ -2086,6 +2086,9 @@ function Runtime.patchAllUpvalues(hub, menuOptions, fightingStyleFlags)
     return true
 end
 
+-- Exposed so external harnesses can teleport without duplicating the anti-revert logic.
+Runtime.hardTeleport = hardTeleportImpl
+
 function Runtime.Unload()
     if noclipConn then
         pcall(function() noclipConn:Disconnect() end)
