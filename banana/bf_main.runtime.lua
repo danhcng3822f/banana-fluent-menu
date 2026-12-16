@@ -320,42 +320,70 @@ local TweenStateImpl = {
 }
 
 -- A plain `hrp.CFrame = dest` gets reconciled back within a frame: the Humanoid
--- keeps driving the root from its old MoveDirection and the network owner keeps
--- the old anchor, so the character visibly "snaps back" (giat lai). Kill the
--- velocity, hold Physics for a few Heartbeat frames and re-assert the CFrame so
--- the replication anchor actually moves.
+-- keeps driving the root from its old MoveDirection and the server's distance
+-- check clamps a single jump to ~266 studs, so the character visibly "snaps
+-- back" (giat lai). Kill the velocity, hold Physics and walk toward the target
+-- in <=220-stud hops on Heartbeat, re-asserting the CFrame until it sticks.
+local HOP_MAX = 220
+
 local function hardTeleportImpl(hrp, hum, destCF)
     if not hrp or not hrp.Parent or typeof(destCF) ~= "CFrame" then
         return false
     end
     cancelTweenOnlyImpl()
+
     local prevState = nil
     if hum then
         pcall(function() prevState = hum:GetState() end)
         pcall(function() hum.PlatformStand = true end)
         pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
     end
-    local function apply()
-        if not hrp.Parent then return end
+
+    local function freeze()
         pcall(function()
             hrp.AssemblyLinearVelocity = Vector3.zero
             hrp.AssemblyAngularVelocity = Vector3.zero
         end)
         pcall(function() hrp.Velocity = Vector3.zero end)
-        hrp.CFrame = destCF
-        hrp.Position = destCF.Position
     end
-    apply()
+
+    local function put(cf)
+        if not hrp.Parent then return end
+        freeze()
+        hrp.CFrame = cf
+        hrp.Position = cf.Position
+    end
+
+    -- No RunService (or a torn-down char): at least do the short case correctly.
     if not (RunServiceSvc and RunServiceSvc.Heartbeat) then
+        local d = (destCF.Position - hrp.Position).Magnitude
+        if d > HOP_MAX then
+            destCF = CFrame.new(hrp.Position + (destCF.Position - hrp.Position).Unit * HOP_MAX) * (destCF - destCF.Position)
+        end
+        put(destCF)
         if hum then pcall(function() hum.PlatformStand = false end) end
         return true
     end
-    local done = 0
+
     local conn
+    local frames, stable = 0, 0
     conn = RunServiceSvc.Heartbeat:Connect(function()
-        done = done + 1
-        apply()
-        if done >= 4 then
+        if not hrp.Parent then
+            if conn then pcall(function() conn:Disconnect() end) end
+            return
+        end
+        frames = frames + 1
+        local remaining = destCF.Position - hrp.Position
+        local dist = remaining.Magnitude
+        if dist <= 2 then
+            stable = stable + 1
+            put(destCF)
+        else
+            stable = 0
+            local step = math.min(dist, HOP_MAX)
+            put(CFrame.new(hrp.Position + remaining.Unit * step) * (destCF - destCF.Position))
+        end
+        if stable >= 3 or frames >= 120 then
             if conn then pcall(function() conn:Disconnect() end) end
             if hum then
                 pcall(function() hum.PlatformStand = false end)
