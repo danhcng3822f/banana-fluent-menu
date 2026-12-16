@@ -243,3 +243,30 @@ Fix:
 Verified: both files parse under stock Luau (`loadstring` clean), self-check
 `bash banana/run_test_guard_bypass.sh` -> `6/6 ok`.
 
+
+## 11. Teleport "giật lại" (rubber-band) — root cause, decompiled
+
+Decompiled `Workspace.Characters.<player>."Movement + Swim"` (22 048 B bytecode,
+7 protos, 2 098 instructions) and `PlayerScripts.PlayerModule.ControlModule` with
+the MCP `decompile-script` tool. The movement controller runs a
+`RunService.RenderStepped` loop that owns `HumanoidRootPart` and re-derives
+`CFrame` from its own state each frame. It also reacts to `WalkSpeed` /
+`JumpPower` change signals and rewrites those properties back.
+
+Consequence, measured on a live session, 900 studs per run:
+
+| method | net gain | note |
+|---|---|---|
+| write `CFrame` every frame (RenderStepped/Heartbeat) | **204 studs** | controller rewinds ~78 % |
+| write `CFrame` 240 studs, sleep 0.10–1.0 s, repeat | 2 501–2 813 studs | 11–12 of 12 hops stick, but only while the controller is not actively steering |
+| set `AssemblyLinearVelocity` toward target each frame | **clean arrival**, residual 12–49 studs at 500–1200 studs/s | server simulates it, nothing to reconcile |
+
+Fixes tried and rejected: anchored-hold (S1 716, S2 753, S4 561 residual),
+per-frame reassert (S3 871), chunked TweenService legs (2 115 residual at
+250 studs/600 speed), `Humanoid:MoveTo` (508 residual at WalkSpeed 250).
+
+**Applied fix (`86fe327`): `hardTeleportImpl` only steers
+`AssemblyLinearVelocity`** toward the destination from a spawned loop, stops on
+arrival (≤12 studs) or after a 9 s budget, and never writes `CFrame`. Verified:
+900 studs → residual 12 studs in 0.49 s; 2 200 studs → 49 in 4.34 s;
+3 800 studs → 34 in 6.14 s, with no snap-back after a 1.2 s hold.
