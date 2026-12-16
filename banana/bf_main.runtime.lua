@@ -319,6 +319,53 @@ local TweenStateImpl = {
     BuildRoute = function() return nil end,
 }
 
+-- A plain `hrp.CFrame = dest` gets reconciled back within a frame: the Humanoid
+-- keeps driving the root from its old MoveDirection and the network owner keeps
+-- the old anchor, so the character visibly "snaps back" (giat lai). Kill the
+-- velocity, hold Physics for a few Heartbeat frames and re-assert the CFrame so
+-- the replication anchor actually moves.
+local function hardTeleportImpl(hrp, hum, destCF)
+    if not hrp or not hrp.Parent or typeof(destCF) ~= "CFrame" then
+        return false
+    end
+    cancelTweenOnlyImpl()
+    local prevState = nil
+    if hum then
+        pcall(function() prevState = hum:GetState() end)
+        pcall(function() hum.PlatformStand = true end)
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
+    end
+    local function apply()
+        if not hrp.Parent then return end
+        pcall(function()
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end)
+        pcall(function() hrp.Velocity = Vector3.zero end)
+        hrp.CFrame = destCF
+        hrp.Position = destCF.Position
+    end
+    apply()
+    if not (RunServiceSvc and RunServiceSvc.Heartbeat) then
+        if hum then pcall(function() hum.PlatformStand = false end) end
+        return true
+    end
+    local done = 0
+    local conn
+    conn = RunServiceSvc.Heartbeat:Connect(function()
+        done = done + 1
+        apply()
+        if done >= 4 then
+            if conn then pcall(function() conn:Disconnect() end) end
+            if hum then
+                pcall(function() hum.PlatformStand = false end)
+                if prevState then pcall(function() hum:ChangeState(prevState) end) end
+            end
+        end
+    end)
+    return true
+end
+
 local function toTargetImpl(targetCF, instantSnap, _ignoreFruitBusy)
     if typeof(targetCF) ~= "CFrame" then
         return
@@ -353,17 +400,13 @@ local function toTargetImpl(targetCF, instantSnap, _ignoreFruitBusy)
     local dist = (destCF.Position - hrp.Position).Magnitude
     local snapRadius = instantSnap and 35 or 60
     if dist <= snapRadius then
-        cancelTweenOnlyImpl()
-        hrp.CFrame = destCF
-        hrp.Position = destCF.Position
+        hardTeleportImpl(hrp, hum, destCF)
         return
     end
 
     local speed = (Settings and Settings["FastTween (risk)"]) and 350 or 275
     if Settings and Settings["Use Method Teleport"] and dist > 250 and dist < 2500 then
-        cancelTweenOnlyImpl()
-        hrp.CFrame = destCF
-        hrp.Position = destCF.Position
+        hardTeleportImpl(hrp, hum, destCF)
         return
     end
 
@@ -1328,12 +1371,11 @@ function Runtime.runStartFarmStep()
             -- Low-level quest spawns sit thousands of studs away. Tweening there
             -- at ~275 studs/s gives streaming ~10s to delete the target part
             -- mid-flight, so the character never arrives. Snap instead.
-            local hrp = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+            local char = lp and lp.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum2 = char and char:FindFirstChildOfClass("Humanoid")
             if hrp and (sp.Position - hrp.Position).Magnitude > 80 then
-                local dest = sp.CFrame * CFrame.new(0, 12, 0)
-                cancelTweenOnlyImpl()
-                hrp.CFrame = dest
-                hrp.Position = dest.Position
+                hardTeleportImpl(hrp, hum2, sp.CFrame * CFrame.new(0, 12, 0))
             else
                 toTargetImpl(sp.CFrame * CFrame.new(0, 8, 0), true)
             end
