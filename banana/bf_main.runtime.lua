@@ -1250,6 +1250,13 @@ local function attackMobFallbackImpl()
     return false
 end
 
+-- Claim latch: once a quest is accepted we keep farming it until the quest id
+-- changes or no mob shows up for FARM_RECLAIM_AFTER seconds. Without this the
+-- HUD text lags behind StartQuest and every tick re-enters the claim branch,
+-- returns early, and the character never moves or attacks.
+local farmClaim = { key = nil, at = 0, lastMobAt = 0 }
+local FARM_RECLAIM_AFTER = 20
+
 function Runtime.runStartFarmStep()
     local lp = getLocalPlayer()
     local level = lp and lp:FindFirstChild("Data") and lp.Data:FindFirstChild("Level") and lp.Data.Level.Value or 1
@@ -1261,36 +1268,47 @@ function Runtime.runStartFarmStep()
 
     local activeQuest = getQuestTextImpl()
     local questKey = tostring(q.QuestName) .. "#" .. tostring(q.Id)
-    if activeQuest == "" then
-        local recentlyClaimed = lastQuestClaimKey == questKey and lastQuestClaimAt > 0 and (tick() - lastQuestClaimAt) < 2.5
-        if recentlyClaimed then
-            activeQuest = "Active"
-        elseif q.Pos then
+    if farmClaim.key ~= questKey then
+        farmClaim.key, farmClaim.at, farmClaim.lastMobAt = questKey, 0, 0
+    end
+    local claimed = farmClaim.at > 0
+
+    if activeQuest == "" and not claimed then
+        if q.Pos then
             local hrp = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
             if hrp and (q.Pos.Position - hrp.Position).Magnitude > 12 then
                 toTargetImpl(q.Pos * CFrame.new(0, 4, 2))
-            else
-                local cf = getCommF()
-                if cf then
-                    pcall(function()
-                        cf:InvokeServer("StartQuest", tostring(q.QuestName), q.Id)
-                    end)
-                    lastQuestClaimKey = questKey
-                    lastQuestClaimAt = tick()
-                    task.wait(0.35)
-                end
+                return
+            end
+            local cf = getCommF()
+            if cf then
+                pcall(function()
+                    cf:InvokeServer("StartQuest", tostring(q.QuestName), q.Id)
+                end)
+                farmClaim.at = tick()
+                lastQuestClaimKey, lastQuestClaimAt = questKey, farmClaim.at
+                task.wait(0.35)
             end
             return
-        else
-            -- No NPC position resolved; fall through to mob/spawn attack.
-            activeQuest = "Active"
         end
+    elseif not claimed then
+        -- HUD already shows a quest for this key; latch it and farm.
+        farmClaim.at = tick()
     end
 
     local mob = detectMobImpl(q.MobName)
+    if not mob and (tick() - farmClaim.lastMobAt) > FARM_RECLAIM_AFTER and farmClaim.lastMobAt > 0 then
+        -- Quest is accepted but the target mob never appeared: re-accept it.
+        farmClaim.at, farmClaim.lastMobAt = 0, 0
+    end
     if mob then
-        while isMobAliveImpl(mob) and Settings and Settings["Start Farm"] do
-            task.wait()
+        farmClaim.lastMobAt = tick()
+        -- Bounded so the step always returns to the scheduler instead of
+        -- starving every other toggle while a long fight runs.
+        local budget = 40
+        while budget > 0 and isMobAliveImpl(mob) and Settings and Settings["Start Farm"] do
+            budget = budget - 1
+            task.wait(0.02)
             if not isMobAliveImpl(mob) then
                 break
             end

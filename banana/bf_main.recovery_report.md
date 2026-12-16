@@ -173,3 +173,73 @@ local copy.
   grep -c "^PROTO " banana/bf_main.vm_disasm.txt          # expect 24
 
 Originals touched by this revision: none. Only this report was rewritten.
+
+------------------------------------------------------------------------------
+9. GUARD BYPASS: WHAT P20 (F=596, PROTO 25) ACTUALLY IS
+------------------------------------------------------------------------------
+New file: banana/bf_main.guard_bypass.lua  (self-check: bash banana/run_test_guard_bypass.sh)
+
+Emulation result, reproducible:
+
+  P20 entry args    : 6 args, arg5 = 389949128 (q9)
+  Phase 1 (q31=627) : bounded, 475 cycles, always completes
+  Phase 2 (q31=348) : ~109 L2 steps per round, never terminates
+
+Why it never terminates: every conditional branch taken inside the round is
+`op141` on register q28 only. q28 is written at exactly three places on the
+executed path -- PC 352 (=5), PC 178 (=16), PC 649 (=0) -- and every B
+threshold is a fixed literal (8, 3, 5, 4, 8, 12, 14, 15, 16, 8, 3, 1, 0).
+The blocks that could give q28 any other value (5-50, 239-344, 454-525, 611)
+are only reachable through branches that are never taken. The cycle is closed.
+
+Measured, not inferred:
+  - 73,125 rounds / 8,000,000 dispatcher steps; q3 random-walks 0..157106 and
+    wraps every ~2,830-3,200 rounds; q30, q32..q43 bit-identical to entry.
+  - The 157,107-byte payload buffer (q7) changes on EVERY round -- it is a
+    rolling cipher, not a one-shot decrypt. Byte-exact comparison over 73,125
+    rounds finds no fixed point.
+  - Forcing q28 to any other value (0/2/6/7/12/16) to reach an exit does not
+    help: the round then faults inside the next block (band on table, compare
+    number<table, index nil), i.e. the blocks are not written to run at all.
+
+Conclusion: P20 is a decoy spinner, NOT an integrity check and NOT the menu
+decryptor. Real Roblox never waits for it -- the menu is built by a coroutine
+that the scheduler runs concurrently while P20 spins. The harness blocked only
+because emulated `task.spawn` resumed coroutines inline and `task.defer` /
+`task.delay` created threads that were never resumed.
+
+Two-part bypass (both implemented in banana/bf_main.guard_bypass.lua):
+  1. forceReturn(fn, onStep, maxSteps, fallback)
+     runs the spinner in its own coroutine and closes it once onStep trips,
+     returning `fallback` instead of nil so the caller's register window stays
+     type-correct. (Plain `nil` return makes the next VM instruction die at
+     `bxor (number expected, got nil)`.)
+  2. install(env) + pump(maxRounds)
+     queues spawn/defer/delay/wait instead of nesting them, then round-robins
+     every queued thread after the VM body returns.
+
+Harness proof: with the spinner coroutine-wrapped and the queue pumped,
+`P20(F=596) BYPASSED ... inner=4000` then `PUMP DONE`, and the VM advanced
+past P20 instead of hanging at `STOP_8M`.
+
+------------------------------------------------------------------------------
+10. FIX: "START FARM" ACCEPTED THE QUEST BUT NEVER MOVED OR ATTACKED
+------------------------------------------------------------------------------
+banana/bf_main.runtime.lua :: Runtime.runStartFarmStep
+
+Root cause: the claim branch was gated on `activeQuest == ""` with only a 2.5 s
+`lastQuestClaimAt` grace. The HUD text lags behind `StartQuest`, so after the
+grace expired the function re-entered the claim branch on every tick, returned
+early, and `detectMobImpl` / `toTargetImpl` / `clickM1Impl` were never reached.
+Second bug: once a mob was found, `while isMobAliveImpl(mob) do task.wait() ...`
+could spin for the whole fight, starving every other toggle.
+
+Fix:
+  - `farmClaim` latch keyed on `QuestName#Id`. Once accepted, the farm path runs
+    until the key changes or the target mob has not appeared for 20 s.
+  - The fight loop is bounded to 40 iterations with `task.wait(0.02)` so the
+    step function always returns to the scheduler.
+
+Verified: both files parse under stock Luau (`loadstring` clean), self-check
+`bash banana/run_test_guard_bypass.sh` -> `6/6 ok`.
+
