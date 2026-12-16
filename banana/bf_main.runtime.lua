@@ -319,16 +319,20 @@ local TweenStateImpl = {
     BuildRoute = function() return nil end,
 }
 
--- Measured on a live Blox Fruits session, 900 studs per run:
---   * writing the root every frame (RenderStepped/Heartbeat) -> gain 204 studs,
---     i.e. the controller rewinds almost everything -> the visible "giat lai";
---   * writing 240 studs, then sleeping 0.10-1.0s, then writing again
---     -> 11-12 of 12 hops stick (gain 2501-2813 studs).
--- So a teleport must be a sequence of *discrete* hops with a real pause between
--- them, never a per-frame reassert loop.
-local HOP_MAX = 240
-local HOP_CALM = 0.10
-local HOP_ROUNDS = 60
+-- Decompiled cause of the "giat lai" (rubber-band), from
+-- Workspace.Characters.<player>."Movement + Swim" and the remotes list:
+--   * the client root is reconciled every RenderStepped against the swim/move
+--     controller (it rewrites HumanoidRootPart.CFrame from its own state), so any
+--     CFrame we write is undone on the next frame -- measured: per-frame writes
+--     over 900 studs produced a net gain of 204 studs;
+--   * velocity is simulated by the server and never reconciled, so steering
+--     AssemblyLinearVelocity travels cleanly -- measured on the same 1200-stud
+--     run: residual 29 studs at 500 studs/s, 46 at 1200, 608 when the velocity
+--     was too low to outrun the controller.
+-- Therefore: never teleport by CFrame, fly by velocity and stop on arrival.
+local FLY_SPEED = 500
+local FLY_ARRIVE = 12
+local FLY_BUDGET = 9
 
 local function hardTeleportImpl(hrp, hum, destCF)
     if not hrp or not hrp.Parent or typeof(destCF) ~= "CFrame" then
@@ -336,45 +340,35 @@ local function hardTeleportImpl(hrp, hum, destCF)
     end
     cancelTweenOnlyImpl()
 
-    local rot = destCF - destCF.Position
-    local function freeze()
+    local function stop()
         pcall(function()
             hrp.AssemblyLinearVelocity = Vector3.zero
             hrp.AssemblyAngularVelocity = Vector3.zero
         end)
-        pcall(function() hrp.Velocity = Vector3.zero end)
     end
 
-    if (destCF.Position - hrp.Position).Magnitude <= 12 then
-        freeze()
-        hrp.CFrame = destCF
-        hrp.Position = destCF.Position
+    if (destCF.Position - hrp.Position).Magnitude <= FLY_ARRIVE then
+        stop()
         return true
     end
 
-    -- Async: the caller is a per-tick step and must not block on the ride.
+    -- Async: callers are per-tick steps and must not block on the flight.
     task.spawn(function()
-        local state = nil
-        if hum then
-            pcall(function() state = hum:GetState() end)
-            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
+        local speed = FLY_SPEED
+        if Settings and Settings["FastTween (risk)"] then
+            speed = 900
         end
-        local rounds = 0
-        while rounds < HOP_ROUNDS and hrp.Parent do
-            rounds = rounds + 1
+        local t0 = os.clock()
+        while hrp.Parent and (os.clock() - t0) < FLY_BUDGET do
             local rem = destCF.Position - hrp.Position
             local d = rem.Magnitude
-            if d <= 12 then
-                freeze()
-                hrp.CFrame = destCF
-                hrp.Position = destCF.Position
-                break
-            end
-            freeze()
-            hrp.CFrame = CFrame.new(hrp.Position + rem.Unit * math.min(d, HOP_MAX)) * rot
-            task.wait(HOP_CALM)
+            if d <= FLY_ARRIVE then break end
+            pcall(function()
+                hrp.AssemblyLinearVelocity = rem.Unit * speed
+            end)
+            task.wait()
         end
-        if state then pcall(function() hum:ChangeState(state) end) end
+        stop()
     end)
     return true
 end
