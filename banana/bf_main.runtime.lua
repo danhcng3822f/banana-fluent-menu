@@ -319,14 +319,16 @@ local TweenStateImpl = {
     BuildRoute = function() return nil end,
 }
 
--- Why direct `hrp.CFrame = dest` "snaps back" (giat lai): writing the root
--- teleports it in one frame, but the character controller only reconciles a
--- small per-frame displacement and rewinds the rest, so the character visibly
--- jumps forward then is pulled back to the server-approved spot.
--- A linear tween emits many small accepted steps instead, so it is the path
--- that actually sticks. Push it fast (default 1200 studs/s) so it still lands
--- inside the streaming window.
-local TELEPORT_SPEED = 1200
+-- Measured on a live Blox Fruits session, 900 studs per run:
+--   * writing the root every frame (RenderStepped/Heartbeat) -> gain 204 studs,
+--     i.e. the controller rewinds almost everything -> the visible "giat lai";
+--   * writing 240 studs, then sleeping 0.10-1.0s, then writing again
+--     -> 11-12 of 12 hops stick (gain 2501-2813 studs).
+-- So a teleport must be a sequence of *discrete* hops with a real pause between
+-- them, never a per-frame reassert loop.
+local HOP_MAX = 240
+local HOP_CALM = 0.10
+local HOP_ROUNDS = 60
 
 local function hardTeleportImpl(hrp, hum, destCF)
     if not hrp or not hrp.Parent or typeof(destCF) ~= "CFrame" then
@@ -334,46 +336,45 @@ local function hardTeleportImpl(hrp, hum, destCF)
     end
     cancelTweenOnlyImpl()
 
-    local dist = (destCF.Position - hrp.Position).Magnitude
-    if dist <= 8 then
+    local rot = destCF - destCF.Position
+    local function freeze()
         pcall(function()
             hrp.AssemblyLinearVelocity = Vector3.zero
             hrp.AssemblyAngularVelocity = Vector3.zero
         end)
+        pcall(function() hrp.Velocity = Vector3.zero end)
+    end
+
+    if (destCF.Position - hrp.Position).Magnitude <= 12 then
+        freeze()
         hrp.CFrame = destCF
         hrp.Position = destCF.Position
         return true
     end
 
-    if not (RunServiceSvc and RunServiceSvc.Heartbeat) then
-        hrp.CFrame = destCF
-        hrp.Position = destCF.Position
-        return true
-    end
-
-    local prevState = nil
-    if hum then
-        pcall(function() prevState = hum:GetState() end)
-        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
-    end
-
-    local speed = TELEPORT_SPEED
-    if Settings and Settings["FastTween (risk)"] then
-        speed = 1800
-    end
-    playToTargetTweenImpl(hrp, destCF, speed, 6)
-
-    -- Re-assert once the tween should be done so a partially-reconciled tick
-    -- does not leave the character short of the target.
-    task.delay(math.max(0.2, dist / speed) + 0.05, function()
-        if not hrp.Parent then return end
-        local rem = (destCF.Position - hrp.Position).Magnitude
-        if rem > 40 then
-            playToTargetTweenImpl(hrp, destCF, speed, 6)
-        end
+    -- Async: the caller is a per-tick step and must not block on the ride.
+    task.spawn(function()
+        local state = nil
         if hum then
-            if prevState then pcall(function() hum:ChangeState(prevState) end) end
+            pcall(function() state = hum:GetState() end)
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
         end
+        local rounds = 0
+        while rounds < HOP_ROUNDS and hrp.Parent do
+            rounds = rounds + 1
+            local rem = destCF.Position - hrp.Position
+            local d = rem.Magnitude
+            if d <= 12 then
+                freeze()
+                hrp.CFrame = destCF
+                hrp.Position = destCF.Position
+                break
+            end
+            freeze()
+            hrp.CFrame = CFrame.new(hrp.Position + rem.Unit * math.min(d, HOP_MAX)) * rot
+            task.wait(HOP_CALM)
+        end
+        if state then pcall(function() hum:ChangeState(state) end) end
     end)
     return true
 end
