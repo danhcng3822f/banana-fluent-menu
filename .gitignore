@@ -10,6 +10,7 @@ banana/*
 !banana/bf_main.reconstructed.lua
 !banana/bf_main.functions.lua
 !banana/bf_main.recovery_report.md
+!banana/bf_main.lua
 !banana/bf_main.guard_bypass.lua
 !banana/test_guard_bypass_body.lua
 !banana/run_test_guard_bypass.sh
