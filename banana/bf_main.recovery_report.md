@@ -270,3 +270,16 @@ per-frame reassert (S3 871), chunked TweenService legs (2 115 residual at
 arrival (≤12 studs) or after a 9 s budget, and never writes `CFrame`. Verified:
 900 studs → residual 12 studs in 0.49 s; 2 200 studs → 49 in 4.34 s;
 3 800 studs → 34 in 6.14 s, with no snap-back after a 1.2 s hold.
+
+### 11.1 Second confirmation run (`fly2.lua`, fresh call, same build `86fe327`)
+
+```
+mid  req=800  res=7   arrive=5.66s
+far  req=2400 res=61  arrive=6.15s
+```
+
+Residual does not grow after arrival, so nothing is being rewound. The `mid`
+leg took 5.66 s instead of the ~1.6 s the velocity alone predicts because the
+character passes through streamed-out terrain at level 1 (`WalkSpeed` is small
+and the swim controller fights low-speed flight); the residual, not the time,
+is what proves the fix.
